@@ -4,8 +4,10 @@ import Loader from "react-spinners/ClipLoader";
 import { getCookie } from "cookies-next";
 import moment from "moment";
 import Link from "next/link";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
+import { useUser } from "../../../store/session";
 
 async function getUserTickets(token: any) {
   const res = await fetch(`/api/v1/tickets/user/external`, {
@@ -18,14 +20,23 @@ async function getUserTickets(token: any) {
 
 export default function Tickets() {
   const { t } = useTranslation("peppermint");
+  const { user } = useUser();
 
   const router = useRouter();
+  const [selectedBuId, setSelectedBuId] = useState<string>("all");
 
   const token = getCookie("session");
   const { data, isLoading, isSuccess } = useQuery({
     queryKey: ["allusertickets"],
     queryFn: () => getUserTickets(token),
   });
+
+  const userBUs = Array.isArray(user?.businessUnits) ? user.businessUnits : [];
+  const allTickets = Array.isArray(data?.tickets) ? data.tickets : [];
+  const filteredTickets =
+    selectedBuId === "all"
+      ? allTickets
+      : allTickets.filter((tk: any) => tk.businessUnitId === selectedBuId);
 
   const high = "bg-red-100 text-red-800";
   const low = "bg-blue-100 text-blue-800";
@@ -42,11 +53,25 @@ export default function Tickets() {
       {isSuccess && (
         <div>
           <div className="flex flex-col">
-            <div className="py-2 px-6 bg-gray-200 dark:bg-[#0A090C] border-b-[1px] flex flex-row items-center justify-between">
+            <div className="py-2 px-6 bg-gray-200 dark:bg-[#0A090C] border-b-[1px] flex flex-row items-center justify-between gap-4">
               <span className="text-sm font-bold">All Tickets</span>
+              {userBUs.length > 1 && (
+                <select
+                  value={selectedBuId}
+                  onChange={(e) => setSelectedBuId(e.target.value)}
+                  className="rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground"
+                >
+                  <option value="all">All My Business Units</option>
+                  {userBUs.map((bu: any) => (
+                    <option key={bu.id} value={bu.id}>
+                      {bu.clientName} / {bu.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
-            {data.tickets.length > 0 ? (
-              data.tickets.map((ticket) => {
+            {filteredTickets.length > 0 ? (
+              filteredTickets.map((ticket: any) => {
                 let p = ticket.priority;
                 let badge;
 
@@ -70,6 +95,14 @@ export default function Tickets() {
                         <span className="text-xs font-semibold">
                           {ticket.title}
                         </span>
+                        {ticket.businessUnit && (
+                          <span className="rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            {ticket.businessUnit.client?.name
+                              ? `${ticket.businessUnit.client.name} / `
+                              : ""}
+                            {ticket.businessUnit.name}
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-row space-x-3 items-center">
                         <div>

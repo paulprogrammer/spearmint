@@ -1,10 +1,11 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { getBuGroupPrefix, slugifyBu } from "../lib/businessUnits";
 import { track } from "../lib/hog";
 import { requirePermission } from "../lib/roles";
 import { prisma } from "../prisma";
 
 export function clientRoutes(fastify: FastifyInstance) {
-  // Register a new client
+  // Register a new client with its mandatory initial Business Unit
   fastify.post(
     "/api/v1/client/create",
     {
@@ -17,8 +18,11 @@ export function clientRoutes(fastify: FastifyInstance) {
             email: { type: "string" },
             number: { type: ["string", "number"] },
             contactName: { type: "string" },
+            notes: { type: "string" },
+            initialBusinessUnitName: { type: "string" },
+            initialBusinessUnitSlug: { type: "string" },
           },
-          required: ["name", "email", "number", "contactName"],
+          required: ["name", "initialBusinessUnitName"],
         },
         response: {
           200: {
@@ -32,27 +36,79 @@ export function clientRoutes(fastify: FastifyInstance) {
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { name, email, number, contactName }: any = request.body;
+      const {
+        name,
+        email,
+        number,
+        contactName,
+        notes,
+        initialBusinessUnitName,
+        initialBusinessUnitSlug,
+      }: any = request.body;
 
-      const client = await prisma.client.create({
-        data: {
-          name,
-          contactName,
-          email,
-          number: String(number),
-        },
-      });
+      const clientName = String(name || "").trim();
+      const buName = String(initialBusinessUnitName || "").trim();
+      const buSlug = slugifyBu(
+        initialBusinessUnitSlug || `${clientName}-${buName}`
+      );
 
-      const hog = track();
+      if (!clientName || !buName || !buSlug) {
+        return reply.code(400).send({
+          success: false,
+          message:
+            "Client name, initial Business Unit name, and valid slug are required.",
+        });
+      }
 
-      hog.capture({
-        event: "client_created",
-        distinctId: client.id,
-      });
+      try {
+        const result = await prisma.$transaction(async (tx) => {
+          const client = await tx.client.create({
+            data: {
+              name: clientName,
+              contactName: contactName ? String(contactName).trim() : null,
+              email: email ? String(email).trim().toLowerCase() : null,
+              number:
+                number !== undefined && number !== null && String(number).trim()
+                  ? String(number).trim()
+                  : null,
+              notes: notes ? String(notes).trim() : null,
+              active: true,
+            },
+          });
 
-      reply.send({
-        success: true,
-      });
+          const businessUnit = await tx.businessUnit.create({
+            data: {
+              clientId: client.id,
+              name: buName,
+              slug: buSlug,
+              active: true,
+            },
+          });
+
+          return { client, businessUnit };
+        });
+
+        const hog = track();
+        hog.capture({
+          event: "client_created",
+          distinctId: result.client.id,
+        });
+
+        return reply.send({
+          success: true,
+          client: result.client,
+          businessUnit: result.businessUnit,
+        });
+      } catch (err: any) {
+        if (err?.code === "P2002") {
+          return reply.code(409).send({
+            success: false,
+            message:
+              "A Business Unit with that Authentik group slug already exists.",
+          });
+        }
+        throw err;
+      }
     }
   );
 
@@ -70,6 +126,8 @@ export function clientRoutes(fastify: FastifyInstance) {
             email: { type: "string" },
             number: { type: ["string", "number"] },
             contactName: { type: "string" },
+            notes: { type: "string" },
+            active: { type: "boolean" },
           },
           required: ["id"],
         },
@@ -85,30 +143,39 @@ export function clientRoutes(fastify: FastifyInstance) {
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { name, email, number, contactName, id }: any = request.body;
+      const { name, email, number, contactName, notes, active, id }: any =
+        request.body;
 
-      await prisma.client.update({
-        where: { id: id },
-        data: {
-          name,
-          contactName,
-          email,
-          number: String(number),
-        },
+      const data: any = {};
+      if (typeof name === "string" && name.trim()) data.name = name.trim();
+      if (email !== undefined)
+        data.email = email ? String(email).trim().toLowerCase() : null;
+      if (contactName !== undefined)
+        data.contactName = contactName ? String(contactName).trim() : null;
+      if (number !== undefined)
+        data.number =
+          number !== null && String(number).trim()
+            ? String(number).trim()
+            : null;
+      if (notes !== undefined) data.notes = notes ? String(notes).trim() : null;
+      if (typeof active === "boolean") data.active = active;
+
+      const client = await prisma.client.update({
+        where: { id },
+        data,
       });
 
       reply.send({
         success: true,
+        client,
       });
     }
   );
 
-  // Get all clients
+  // Get all clients with their Business Units
   fastify.get(
     "/api/v1/clients/all",
     {
-      // Allow either explicit client read permission OR ticket transfer permission
-      // (needed for assigning clients to tickets).
       preHandler: requirePermission(["client::read", "issue::transfer"], false),
       schema: {
         response: {
@@ -127,53 +194,77 @@ export function clientRoutes(fastify: FastifyInstance) {
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      // Best-effort backfill: ensure every external user has a matching Client row,
-      // so existing portal users appear in the admin client list.
-      const [existingClients, externalUsers] = await Promise.all([
-        prisma.client.findMany({ select: { email: true } }),
-        prisma.user.findMany({
-          where: { external_user: true },
-          select: { email: true, name: true },
-        }),
-      ]);
-
-      const existingEmails = new Set(
-        existingClients
-          .map((c) => String(c.email || "").trim().toLowerCase())
-          .filter(Boolean)
-      );
-
-      for (const u of externalUsers) {
-        const email = String(u.email || "").trim().toLowerCase();
-        if (!email || existingEmails.has(email)) continue;
-        const displayName =
-          (u.name && u.name.trim().length > 0
-            ? u.name.trim()
-            : email.split("@")[0]) || "Customer";
-        try {
-          await prisma.client.create({
-            data: {
-              email,
-              name: displayName,
-              contactName: displayName,
+      const clients = await prisma.client.findMany({
+        include: {
+          businessUnits: {
+            include: {
+              _count: { select: { members: true, tickets: true } },
             },
-          });
-          existingEmails.add(email);
-        } catch {
-          // ignore races/unique conflicts
-        }
-      }
-
-      const clients = await prisma.client.findMany({});
+            orderBy: { name: "asc" },
+          },
+          _count: { select: { tickets: true, businessUnits: true } },
+        },
+        orderBy: { name: "asc" },
+      });
 
       reply.send({
         success: true,
-        clients: clients,
+        groupPrefix: getBuGroupPrefix(),
+        clients,
       });
     }
   );
 
-  // Delete client
+  // Get single client detail with Business Units and members
+  fastify.get(
+    "/api/v1/client/:id",
+    {
+      preHandler: requirePermission(["client::read"]),
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { id } = request.params as { id: string };
+      const client = await prisma.client.findUnique({
+        where: { id },
+        include: {
+          businessUnits: {
+            include: {
+              members: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      external_user: true,
+                    },
+                  },
+                },
+                orderBy: { createdAt: "asc" },
+              },
+              _count: { select: { members: true, tickets: true } },
+            },
+            orderBy: { name: "asc" },
+          },
+          _count: { select: { tickets: true } },
+        },
+      });
+
+      if (!client) {
+        return reply.code(404).send({
+          success: false,
+          message: "Client not found",
+        });
+      }
+
+      reply.send({
+        success: true,
+        groupPrefix: getBuGroupPrefix(),
+        client,
+      });
+    }
+  );
+
+  // Delete client (cascades BusinessUnits & UserBusinessUnit links; preserves User rows)
   fastify.delete(
     "/api/v1/clients/:id/delete-client",
     {
@@ -199,28 +290,6 @@ export function clientRoutes(fastify: FastifyInstance) {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { id }: any = request.params;
-
-      const client = await prisma.client.findUnique({
-        where: { id },
-        select: { email: true },
-      });
-
-      if (client?.email) {
-        const email = String(client.email).trim().toLowerCase();
-
-        // Best-effort: delete any external users with the same email and their sessions/notifications.
-        const externalUsers = await prisma.user.findMany({
-          where: { email, external_user: true },
-          select: { id: true },
-        });
-
-        for (const u of externalUsers) {
-          await prisma.notes.deleteMany({ where: { userId: u.id } });
-          await prisma.session.deleteMany({ where: { userId: u.id } });
-          await prisma.notifications.deleteMany({ where: { userId: u.id } });
-          await prisma.user.delete({ where: { id: u.id } });
-        }
-      }
 
       await prisma.client.delete({ where: { id } });
 

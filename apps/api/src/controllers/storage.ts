@@ -5,6 +5,10 @@ import path from "path";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { prisma } from "../prisma";
+import {
+  canUserAccessTicket,
+  getUserActiveBusinessUnits,
+} from "../lib/businessUnits";
 import { checkSession } from "../lib/session";
 
 export function objectStoreRoutes(fastify: FastifyInstance) {
@@ -55,6 +59,20 @@ export function objectStoreRoutes(fastify: FastifyInstance) {
       const user = await checkSession(request);
       if (!user) {
         return reply.code(401).send({ success: false, message: "Unauthorized" });
+      }
+
+      if (user.external_user) {
+        const ticket = await prisma.ticket.findUnique({
+          where: { id: (request.params as any).id },
+          select: { id: true, email: true, businessUnitId: true },
+        });
+        if (!ticket) {
+          return reply.code(404).send({ success: false, message: "Ticket not found" });
+        }
+        const activeBuIds = (await getUserActiveBusinessUnits(user.id)).map((b) => b.id);
+        if (!canUserAccessTicket(user, ticket, activeBuIds)) {
+          return reply.code(403).send({ success: false, message: "Forbidden" });
+        }
       }
 
       // @fastify/multipart API
@@ -213,6 +231,20 @@ export function objectStoreRoutes(fastify: FastifyInstance) {
 
       const { id }: any = request.params;
 
+      if (user.external_user) {
+        const ticket = await prisma.ticket.findUnique({
+          where: { id },
+          select: { id: true, email: true, businessUnitId: true },
+        });
+        if (!ticket) {
+          return reply.code(404).send({ success: false, message: "Ticket not found" });
+        }
+        const activeBuIds = (await getUserActiveBusinessUnits(user.id)).map((b) => b.id);
+        if (!canUserAccessTicket(user, ticket, activeBuIds)) {
+          return reply.code(403).send({ success: false, message: "Forbidden" });
+        }
+      }
+
       const files = await prisma.ticketFile.findMany({
         where: { ticketId: id },
         orderBy: { createdAt: "asc" },
@@ -275,6 +307,17 @@ export function objectStoreRoutes(fastify: FastifyInstance) {
       const file = await prisma.ticketFile.findUnique({ where: { id: fileId } });
       if (!file) {
         return reply.code(404).send({ success: false, message: "Not found" });
+      }
+
+      if (user.external_user) {
+        const ticket = await prisma.ticket.findUnique({
+          where: { id: file.ticketId },
+          select: { id: true, email: true, businessUnitId: true },
+        });
+        const activeBuIds = (await getUserActiveBusinessUnits(user.id)).map((b) => b.id);
+        if (!ticket || !canUserAccessTicket(user, ticket, activeBuIds)) {
+          return reply.code(403).send({ success: false, message: "Forbidden" });
+        }
       }
 
       const absPath = resolveStoredPath(file.path);

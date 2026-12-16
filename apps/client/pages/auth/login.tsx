@@ -161,6 +161,11 @@ export default function Login({}) {
           description:
             "Unable to complete external SSO sign-in. Please try again or contact support.",
         },
+        no_business_unit: {
+          title: "Access Denied — No Business Unit Assigned",
+          description:
+            "Your account is not aligned to an authorized Business Unit. If you signed in through your organization's identity provider, please contact your application support team for additional information.",
+        },
       };
 
       const mapped = errorMessages[errorCode] || {
@@ -199,6 +204,20 @@ export default function Login({}) {
               </p>
             </CardHeader>
             <CardContent className="space-y-5">
+              {router.query.error === "no_business_unit" && (
+                <div className="rounded-md border border-destructive/60 bg-destructive/10 p-4 text-sm text-destructive space-y-1">
+                  <p className="font-semibold">
+                    Access Denied: No Business Unit Assigned
+                  </p>
+                  <p className="text-xs leading-relaxed">
+                    Your account is not aligned to an authorized Business Unit.
+                    If you signed in through your organization&apos;s identity
+                    provider, please contact your application support team for
+                    additional information.
+                  </p>
+                </div>
+              )}
+
               {localLoginEnabled !== false && (
                 <>
                   <div>

@@ -205,7 +205,7 @@ export default function Clients() {
   async function deleteClient(id: any) {
     if (
       !window.confirm(
-        "Are you sure you want to delete this client and their account? This cannot be undone."
+        "Are you sure you want to delete this client and all of its Business Units? This cannot be undone."
       )
     ) {
       return;
@@ -230,21 +230,62 @@ export default function Clients() {
         id: "client_name",
       },
       {
-        header: "Email",
-        accessorKey: "email",
-        id: "email",
+        header: "Business Units",
+        id: "business_units",
+        enableColumnFilter: false,
+        cell: ({ row }: any) => {
+          const bus = row.original.businessUnits || [];
+          return (
+            <div className="flex flex-wrap gap-1.5">
+              {bus.map((bu: any) => (
+                <span
+                  key={bu.id}
+                  className="inline-flex items-center rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground"
+                >
+                  {bu.name}
+                </span>
+              ))}
+              {bus.length === 0 && (
+                <span className="text-xs text-muted-foreground">None</span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        header: "Members",
+        id: "members",
+        enableColumnFilter: false,
+        cell: ({ row }: any) => {
+          const total = (row.original.businessUnits || []).reduce(
+            (acc: number, bu: any) => acc + (bu._count?.members || 0),
+            0
+          );
+          return <span className="text-sm text-foreground">{total}</span>;
+        },
+      },
+      {
+        header: "Tickets",
+        id: "tickets",
+        enableColumnFilter: false,
+        cell: ({ row }: any) => (
+          <span className="text-sm text-foreground">
+            {row.original._count?.tickets ?? 0}
+          </span>
+        ),
       },
       {
         header: "",
         id: "actions",
+        enableColumnFilter: false,
         cell: ({ row }: any) => {
           return (
-            <div className="space-x-4 flex flex-row">
+            <div className="space-x-3 flex flex-row justify-end">
               <Link
                 href={`/admin/clients/${row.original.id}`}
                 className="rounded-md border border-primary/50 bg-background/70 px-2.5 py-1.5 text-xs font-semibold text-primary shadow-sm hover:bg-primary/10"
               >
-                Edit
+                Manage BUs
               </Link>
               <button
                 type="button"
@@ -274,7 +315,7 @@ export default function Clients() {
             <div className="sm:flex sm:items-center">
               <div className="sm:flex-auto mt-4">
                 <p className="mt-2 text-sm text-gray-700  dark:text-white">
-                  A list of all internal users of your instance.
+                  Customer accounts and their aligned Business Units.
                 </p>
               </div>
               <div className="sm:ml-16 mt-5 flex flex-row space-x-2">

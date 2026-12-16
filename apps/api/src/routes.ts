@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { authRoutes } from "./controllers/auth";
+import { businessUnitRoutes } from "./controllers/businessUnits";
 import { clientRoutes } from "./controllers/clients";
 import { configRoutes } from "./controllers/config";
 import { dataRoutes } from "./controllers/data";
@@ -22,6 +23,7 @@ export function registerRoutes(fastify: FastifyInstance) {
   userRoutes(fastify);
   notebookRoutes(fastify);
   clientRoutes(fastify);
+  businessUnitRoutes(fastify);
   webhookRoutes(fastify);
   configRoutes(fastify);
   timeTrackingRoutes(fastify);

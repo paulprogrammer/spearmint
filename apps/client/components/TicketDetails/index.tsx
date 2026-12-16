@@ -443,7 +443,15 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
     }).then((res) => res.json());
 
     if (res?.success && Array.isArray(res.clients)) {
-      setClients(res.clients);
+      const buOptions = res.clients.flatMap((c: any) =>
+        (c.businessUnits || [])
+          .filter((bu: any) => bu.active !== false)
+          .map((bu: any) => ({
+            id: bu.id,
+            name: `${c.name} / ${bu.name}`,
+          }))
+      );
+      setClients(buOptions);
       return;
     }
 
@@ -520,14 +528,14 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
     if (data && data.ticket && data.ticket.locked) return;
     if (assignedClient === undefined) return;
 
-    const res = await fetch(`/api/v1/ticket/transfer/client`, {
-      method: "POST",
+    const res = await fetch(`/api/v1/ticket/transfer/business-unit`, {
+      method: "PUT",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        client: assignedClient ? assignedClient.id : undefined,
+        businessUnitId: assignedClient ? assignedClient.id : null,
         id,
       }),
     }).then((res) => res.json());
@@ -1975,9 +1983,11 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
                         value={clients}
                         update={setAssignedClient}
                         defaultName={
-                          data.ticket.client
+                          data.ticket.businessUnit
+                            ? `${data.ticket.client?.name ? `${data.ticket.client.name} / ` : ""}${data.ticket.businessUnit.name}`
+                            : data.ticket.client
                             ? data.ticket.client.name
-                            : "No Client Assigned"
+                            : "No Business Unit Assigned"
                         }
                         disabled={data.ticket.locked}
                         showIcon={true}

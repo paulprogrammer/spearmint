@@ -12,6 +12,14 @@ import {
   getOidcConfig,
   isLocalLoginEnabled,
 } from "../lib/auth";
+import {
+  extractBuSlugsFromGroups,
+  findActiveBusinessUnitsBySlugs,
+  getUserActiveBusinessUnits,
+  getUserManualActiveBusinessUnitCount,
+  NO_BUSINESS_UNIT_MESSAGE,
+  syncUserBusinessUnitsFromOidc,
+} from "../lib/businessUnits";
 import { track } from "../lib/hog";
 import {
   getIapConfig,
@@ -234,6 +242,14 @@ export function authRoutes(fastify: FastifyInstance) {
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
+      if (!isLocalLoginEnabled()) {
+        return reply.code(403).send({
+          success: false,
+          message:
+            "Self-registration is disabled. External users must be aligned to an authorized Business Unit and sign in via SSO.",
+        });
+      }
+
       let { email, password, name, language } = request.body as {
         email: string;
         password: string;
@@ -282,26 +298,6 @@ export function authRoutes(fastify: FastifyInstance) {
           firstLogin: false,
         },
       });
-
-      // Auto-create a matching Client record so tickets can be linked/assigned.
-      // This is intentionally best-effort (ignore unique conflicts).
-      try {
-        await prisma.client.upsert({
-          where: { email: normalizedEmail },
-          create: {
-            email: normalizedEmail,
-            name: normalizedName,
-            contactName: normalizedName,
-            number: null,
-          },
-          update: {
-            name: normalizedName,
-            contactName: normalizedName,
-          },
-        });
-      } catch {
-        // client may already exist (email is unique)
-      }
 
       const hog = track();
 
@@ -1002,11 +998,34 @@ export function authRoutes(fastify: FastifyInstance) {
           userEmail.split("@")[0] ||
           "Customer";
 
-        // Use upsert so concurrent logins don't cause a duplicate-key race condition.
-        // Non-Barefoot OIDC users are provisioned as external portal users.
-        const isNewUser = !(await prisma.user.findUnique({
+        // Resolve allowlisted Business Units from Authentik OIDC groups claim
+        const rawGroups = Array.isArray((userInfo as any).groups)
+          ? (userInfo as any).groups
+          : Array.isArray((claims as any)?.groups)
+          ? (claims as any).groups
+          : [];
+        const candidateSlugs = extractBuSlugsFromGroups(rawGroups);
+        const matchedOidcBUs =
+          await findActiveBusinessUnitsBySlugs(candidateSlugs);
+
+        // Check whether this user already exists with any active manual BU alignment
+        const existingUser = await prisma.user.findUnique({
           where: { email: userEmail },
-        }));
+        });
+        const existingManualBuCount = existingUser
+          ? await getUserManualActiveBusinessUnitCount(existingUser.id)
+          : 0;
+
+        // Fail closed: refuse to create or admit an unmapped external user (0 active BUs)
+        if (matchedOidcBUs.length === 0 && existingManualBuCount === 0) {
+          return reply.status(403).send({
+            success: false,
+            code: "no_business_unit",
+            error: NO_BUSINESS_UNIT_MESSAGE,
+          });
+        }
+
+        const isNewUser = !existingUser;
 
         const user = await prisma.user.upsert({
           where: { email: userEmail },
@@ -1022,24 +1041,11 @@ export function authRoutes(fastify: FastifyInstance) {
           },
         });
 
-        // Auto-create a matching Client record so tickets can be linked/assigned.
-        try {
-          await prisma.client.upsert({
-            where: { email: userEmail },
-            create: {
-              email: userEmail,
-              name: displayName,
-              contactName: displayName,
-              number: null,
-            },
-            update: {
-              name: displayName,
-              contactName: displayName,
-            },
-          });
-        } catch {
-          // client may already exist
-        }
+        // Reconcile federated OIDC Business Unit memberships (preserving manual assignments)
+        await syncUserBusinessUnitsFromOidc(
+          user.id,
+          matchedOidcBUs.map((bu) => bu.id)
+        );
 
         await tracking(
           isNewUser ? "user_created_oidc" : "user_logged_in_oidc",
@@ -1295,6 +1301,18 @@ export function authRoutes(fastify: FastifyInstance) {
         });
       }
 
+      const businessUnits = user.external_user
+        ? await getUserActiveBusinessUnits(user.id)
+        : [];
+
+      if (user.external_user && businessUnits.length === 0) {
+        return reply.code(403).send({
+          success: false,
+          code: "no_business_unit",
+          message: NO_BUSINESS_UNIT_MESSAGE,
+        });
+      }
+
       const config = await prisma.config.findFirst();
 
       const notifcations = await prisma.notifications.findMany({
@@ -1320,6 +1338,7 @@ export function authRoutes(fastify: FastifyInstance) {
         version: config?.client_version ?? null,
         notifcations,
         external_user: user!.external_user,
+        businessUnits,
       };
 
       await tracking("user_profile", {});

@@ -197,7 +197,7 @@ server.register(async (app) => {
       info: {
         title: "Pepperminto API",
         description: "Pepperminto API documentation",
-        version: "0.2.5",
+        version: "0.3.0",
       },
       servers: [
         {

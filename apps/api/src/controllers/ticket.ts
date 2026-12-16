@@ -2,6 +2,11 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import axios from "axios";
 import jwt from "jsonwebtoken";
+import {
+  canUserAccessTicket,
+  getUserActiveBusinessUnits,
+  NO_BUSINESS_UNIT_MESSAGE,
+} from "../lib/businessUnits";
 import { checkToken } from "../lib/jwt";
 
 //@ts-ignore
@@ -68,6 +73,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
       const {
         name,
         company,
+        businessUnitId,
         detail,
         title,
         priority,
@@ -107,15 +113,62 @@ export function ticketRoutes(fastify: FastifyInstance) {
         });
       }
 
-      // Auto-link the ticket to a Client when no company was selected.
-      // This supports portal users (external) where company selection is hidden.
-      let inferredClientId: string | null = null;
-      if (company === undefined && typeof email === "string" && email.trim()) {
-        const existingClient = await prisma.client.findUnique({
-          where: { email: email.trim() },
-          select: { id: true },
+      // Resolve Business Unit and derived Client ID
+      let resolvedBuId: string | null = null;
+      let resolvedClientId: string | null = null;
+
+      if (user?.external_user) {
+        const activeBUs = await getUserActiveBusinessUnits(user.id);
+        if (activeBUs.length === 0) {
+          return reply.code(403).send({
+            success: false,
+            code: "no_business_unit",
+            message: NO_BUSINESS_UNIT_MESSAGE,
+          });
+        }
+
+        if (businessUnitId) {
+          const match = activeBUs.find((bu) => bu.id === businessUnitId);
+          if (!match) {
+            return reply.code(403).send({
+              success: false,
+              message: "You are not a member of the selected Business Unit.",
+            });
+          }
+          resolvedBuId = match.id;
+          resolvedClientId = match.clientId;
+        } else if (activeBUs.length === 1) {
+          resolvedBuId = activeBUs[0].id;
+          resolvedClientId = activeBUs[0].clientId;
+        } else {
+          return reply.code(400).send({
+            success: false,
+            message: "Please select a Business Unit for this ticket.",
+          });
+        }
+      } else if (businessUnitId) {
+        const bu = await prisma.businessUnit.findUnique({
+          where: { id: String(businessUnitId) },
+          select: { id: true, clientId: true },
         });
-        inferredClientId = existingClient?.id ?? null;
+        if (!bu) {
+          return reply.code(400).send({
+            success: false,
+            message: "Selected Business Unit not found.",
+          });
+        }
+        resolvedBuId = bu.id;
+        resolvedClientId = bu.clientId;
+      } else if (company !== undefined && company !== null && company !== "") {
+        resolvedClientId = company.id || company;
+        if (resolvedClientId) {
+          const defaultBu = await prisma.businessUnit.findFirst({
+            where: { clientId: resolvedClientId, active: true },
+            select: { id: true },
+            orderBy: { createdAt: "asc" },
+          });
+          resolvedBuId = defaultBu?.id ?? null;
+        }
       }
 
       const ticket: any = await prisma.ticket.create({
@@ -135,14 +188,12 @@ export function ticketRoutes(fastify: FastifyInstance) {
                 external_user: createdBy.external_user ?? false,
               }
             : undefined,
-          client:
-            company !== undefined
-              ? {
-                  connect: { id: company.id || company },
-                }
-              : inferredClientId
-              ? { connect: { id: inferredClientId } }
-              : undefined,
+          client: resolvedClientId
+            ? { connect: { id: resolvedClientId } }
+            : undefined,
+          businessUnit: resolvedBuId
+            ? { connect: { id: resolvedBuId } }
+            : undefined,
           fromImap: false,
           assignedTo:
             engineer && engineer.name !== "Unassigned"
@@ -246,6 +297,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
       const {
         name,
         company,
+        businessUnitId,
         detail,
         title,
         priority,
@@ -280,8 +332,8 @@ export function ticketRoutes(fastify: FastifyInstance) {
       // Auto-link the ticket to a Client when no company was selected.
       let inferredClientId: string | null = null;
       if (company === undefined && typeof email === "string" && email.trim()) {
-        const existingClient = await prisma.client.findUnique({
-          where: { email: email.trim() },
+        const existingClient = await prisma.client.findFirst({
+          where: { email: email.trim().toLowerCase() },
           select: { id: true },
         });
         inferredClientId = existingClient?.id ?? null;
@@ -424,6 +476,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { id }: any = request.params;
+      const requester = await checkSession(request);
 
       const ticket = await prisma.ticket.findUnique({
         where: {
@@ -433,11 +486,41 @@ export function ticketRoutes(fastify: FastifyInstance) {
           client: {
             select: { id: true, name: true, number: true, notes: true },
           },
+          businessUnit: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              client: { select: { id: true, name: true } },
+            },
+          },
           assignedTo: {
             select: { id: true, name: true },
           },
         },
       });
+
+      if (!ticket) {
+        return reply.code(404).send({
+          success: false,
+          message: "Ticket not found",
+        });
+      }
+
+      if (requester?.external_user) {
+        const activeBUs = await getUserActiveBusinessUnits(requester.id);
+        const activeBuIds = activeBUs.map((bu) => bu.id);
+        if (!canUserAccessTicket(requester, ticket, activeBuIds)) {
+          return reply.code(403).send({
+            success: false,
+            code: activeBuIds.length === 0 ? "no_business_unit" : "forbidden",
+            message:
+              activeBuIds.length === 0
+                ? NO_BUSINESS_UNIT_MESSAGE
+                : "You do not have access to this ticket.",
+          });
+        }
+      }
 
       const timeTracking = await prisma.timeTracking.findMany({
         where: {
@@ -454,7 +537,8 @@ export function ticketRoutes(fastify: FastifyInstance) {
 
       const comments = await prisma.comment.findMany({
         where: {
-          ticketId: ticket!.id,
+          ticketId: ticket.id,
+          ...(requester?.external_user ? { public: true } : {}),
         },
         include: {
           user: {
@@ -941,7 +1025,59 @@ export function ticketRoutes(fastify: FastifyInstance) {
     }
   );
 
-  // Link a ticket to another ticket
+  // Transfer ticket to a Business Unit (derives clientId automatically)
+  fastify.put(
+    "/api/v1/ticket/transfer/business-unit",
+    {
+      preHandler: requirePermission(["issue::transfer"]),
+      schema: {
+        body: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            businessUnitId: { type: ["string", "null"] },
+          },
+          required: ["id"],
+        },
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { id, businessUnitId } = request.body as {
+        id: string;
+        businessUnitId?: string | null;
+      };
+
+      if (businessUnitId) {
+        const bu = await prisma.businessUnit.findUnique({
+          where: { id: businessUnitId },
+          select: { id: true, clientId: true },
+        });
+        if (!bu) {
+          return reply.code(404).send({
+            success: false,
+            message: "Business Unit not found",
+          });
+        }
+        await prisma.ticket.update({
+          where: { id },
+          data: {
+            businessUnitId: bu.id,
+            clientId: bu.clientId,
+          },
+        });
+      } else {
+        await prisma.ticket.update({
+          where: { id },
+          data: {
+            businessUnitId: null,
+            clientId: null,
+          },
+        });
+      }
+
+      return reply.send({ success: true });
+    }
+  );
 
   // fastify.post(
   //   "/api/v1/ticket/link",
@@ -1016,15 +1152,9 @@ export function ticketRoutes(fastify: FastifyInstance) {
       const { text, id, public: public_comment }: any = request.body;
 
       const user = await checkSession(request);
-
-      await prisma.comment.create({
-        data: {
-          text: text,
-          public: public_comment,
-          ticketId: id,
-          userId: user!.id,
-        },
-      });
+      if (!user) {
+        return reply.code(401).send({ success: false, message: "Unauthorized" });
+      }
 
       const ticket = await prisma.ticket.findUnique({
         where: {
@@ -1032,10 +1162,41 @@ export function ticketRoutes(fastify: FastifyInstance) {
         },
       });
 
-      //@ts-ignore
+      if (!ticket) {
+        return reply
+          .code(404)
+          .send({ success: false, message: "Ticket not found" });
+      }
+
+      if (user.external_user) {
+        const activeBUs = await getUserActiveBusinessUnits(user.id);
+        const activeBuIds = activeBUs.map((bu) => bu.id);
+        if (!canUserAccessTicket(user, ticket, activeBuIds)) {
+          return reply.code(403).send({
+            success: false,
+            code: activeBuIds.length === 0 ? "no_business_unit" : "forbidden",
+            message:
+              activeBuIds.length === 0
+                ? NO_BUSINESS_UNIT_MESSAGE
+                : "You do not have access to comment on this ticket.",
+          });
+        }
+      }
+
+      const effectivePublic = user.external_user ? true : Boolean(public_comment);
+
+      await prisma.comment.create({
+        data: {
+          text: text,
+          public: effectivePublic,
+          ticketId: id,
+          userId: user.id,
+        },
+      });
+
       const { email, title } = ticket;
-      if (public_comment && email) {
-        sendComment(text, title, ticket!.id, email!);
+      if (effectivePublic && email) {
+        sendComment(text, title, ticket.id, email);
       }
 
       await commentNotification(ticket, user);
@@ -1044,7 +1205,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
 
       hog.capture({
         event: "ticket_comment",
-        distinctId: ticket!.id,
+        distinctId: ticket.id,
       });
 
       reply.send({
@@ -1544,12 +1705,40 @@ export function ticketRoutes(fastify: FastifyInstance) {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = await checkSession(request);
+      if (!user) {
+        return reply.code(401).send({ success: false, message: "Unauthorized" });
+      }
+
+      const activeBUs = await getUserActiveBusinessUnits(user.id);
+      if (user.external_user && activeBUs.length === 0) {
+        return reply.code(403).send({
+          success: false,
+          code: "no_business_unit",
+          message: NO_BUSINESS_UNIT_MESSAGE,
+        });
+      }
+      const buIds = activeBUs.map((bu) => bu.id);
 
       const tickets = await prisma.ticket.findMany({
-        where: { isComplete: false, email: user!.email, hidden: false },
+        where: {
+          isComplete: false,
+          hidden: false,
+          OR: [
+            { email: user.email },
+            ...(buIds.length > 0 ? [{ businessUnitId: { in: buIds } }] : []),
+          ],
+        },
         include: {
           client: {
             select: { id: true, name: true, number: true },
+          },
+          businessUnit: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              client: { select: { id: true, name: true } },
+            },
           },
           assignedTo: {
             select: { id: true, name: true },
@@ -1558,6 +1747,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
             select: { id: true, name: true },
           },
         },
+        orderBy: { createdAt: "desc" },
       });
 
       reply.send({
@@ -1589,12 +1779,40 @@ export function ticketRoutes(fastify: FastifyInstance) {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = await checkSession(request);
+      if (!user) {
+        return reply.code(401).send({ success: false, message: "Unauthorized" });
+      }
+
+      const activeBUs = await getUserActiveBusinessUnits(user.id);
+      if (user.external_user && activeBUs.length === 0) {
+        return reply.code(403).send({
+          success: false,
+          code: "no_business_unit",
+          message: NO_BUSINESS_UNIT_MESSAGE,
+        });
+      }
+      const buIds = activeBUs.map((bu) => bu.id);
 
       const tickets = await prisma.ticket.findMany({
-        where: { isComplete: true, email: user!.email, hidden: false },
+        where: {
+          isComplete: true,
+          hidden: false,
+          OR: [
+            { email: user.email },
+            ...(buIds.length > 0 ? [{ businessUnitId: { in: buIds } }] : []),
+          ],
+        },
         include: {
           client: {
             select: { id: true, name: true, number: true },
+          },
+          businessUnit: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              client: { select: { id: true, name: true } },
+            },
           },
           assignedTo: {
             select: { id: true, name: true },
@@ -1603,6 +1821,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
             select: { id: true, name: true },
           },
         },
+        orderBy: { createdAt: "desc" },
       });
 
       reply.send({
@@ -1635,12 +1854,39 @@ export function ticketRoutes(fastify: FastifyInstance) {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = await checkSession(request);
+      if (!user) {
+        return reply.code(401).send({ success: false, message: "Unauthorized" });
+      }
+
+      const activeBUs = await getUserActiveBusinessUnits(user.id);
+      if (user.external_user && activeBUs.length === 0) {
+        return reply.code(403).send({
+          success: false,
+          code: "no_business_unit",
+          message: NO_BUSINESS_UNIT_MESSAGE,
+        });
+      }
+      const buIds = activeBUs.map((bu) => bu.id);
 
       const tickets = await prisma.ticket.findMany({
-        where: { email: user!.email, hidden: false },
+        where: {
+          hidden: false,
+          OR: [
+            { email: user.email },
+            ...(buIds.length > 0 ? [{ businessUnitId: { in: buIds } }] : []),
+          ],
+        },
         include: {
           client: {
             select: { id: true, name: true, number: true },
+          },
+          businessUnit: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              client: { select: { id: true, name: true } },
+            },
           },
           assignedTo: {
             select: { id: true, name: true },
@@ -1649,6 +1895,7 @@ export function ticketRoutes(fastify: FastifyInstance) {
             select: { id: true, name: true },
           },
         },
+        orderBy: { createdAt: "desc" },
       });
 
       reply.send({

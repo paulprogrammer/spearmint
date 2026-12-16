@@ -145,7 +145,13 @@ export function PortalSidebar({
               Pepperminto
             </span>
             <span className="truncate text-xs text-muted-foreground">
-              version: {process.env.NEXT_PUBLIC_APP_VERSION}
+              {Array.isArray(user?.businessUnits) &&
+              user.businessUnits.length === 1
+                ? `${user.businessUnits[0].clientName} / ${user.businessUnits[0].name}`
+                : Array.isArray(user?.businessUnits) &&
+                  user.businessUnits.length > 1
+                ? `${user.businessUnits.length} Business Units`
+                : `version: ${process.env.NEXT_PUBLIC_APP_VERSION}`}
             </span>
           </div>
         </div>

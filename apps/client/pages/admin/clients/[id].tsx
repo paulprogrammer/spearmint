@@ -1,7 +1,20 @@
 import { toast } from "@/shadcn/hooks/use-toast";
+import { Button } from "@/shadcn/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
+import { Input } from "@/shadcn/ui/input";
+import { Label } from "@/shadcn/ui/label";
 import { getCookie } from "cookies-next";
+import Link from "next/link";
 import { useRouter } from "next/router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+function slugify(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
 
 export default function EditClientPage() {
   const router = useRouter();
@@ -10,28 +23,33 @@ export default function EditClientPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const [id, setId] = useState<string | null>(null);
+  const [client, setClient] = useState<any>(null);
+  const [groupPrefix, setGroupPrefix] = useState("bu:");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [contactMethod, setContactMethod] = useState("");
-  const [sendingReset, setSendingReset] = useState(false);
-  const [copyingReset, setCopyingReset] = useState(false);
 
-  const isEnabled =
-    name.length > 0 && email.length > 0 && !!id;
+  // Add BU state
+  const [newBuName, setNewBuName] = useState("");
+  const [newBuSlug, setNewBuSlug] = useState("");
+  const [creatingBu, setCreatingBu] = useState(false);
 
-  useEffect(() => {
-    async function fetchClient() {
-      if (!router.query.id) return;
-      setLoading(true);
-      const res = await fetch(`/api/v1/clients/all`, {
+  // Add Member state per BU
+  const [memberEmails, setMemberEmails] = useState<Record<string, string>>({});
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+
+  const fetchClient = useCallback(async () => {
+    if (!router.query.id) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/v1/client/${router.query.id}`, {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
       }).then((r) => r.json());
 
-      if (!res?.success) {
+      if (!res?.success || !res.client) {
         toast({
           variant: "destructive",
           title: "Error",
@@ -41,272 +59,445 @@ export default function EditClientPage() {
         return;
       }
 
-      const client = (res.clients || []).find(
-        (c: any) => c.id === router.query.id
-      );
-      if (!client) {
-        toast({
-          variant: "destructive",
-          title: "Not found",
-          description: "Client could not be found.",
-        });
-        setLoading(false);
-        return;
-      }
-
-      setId(client.id);
-      setName(client.name || "");
-      setEmail(client.email || "");
-      setContactMethod(
-        client.number || client.contactName || ""
-      );
+      setClient(res.client);
+      if (res.groupPrefix) setGroupPrefix(res.groupPrefix);
+      setName(res.client.name || "");
+      setEmail(res.client.email || "");
+      setContactMethod(res.client.number || res.client.contactName || "");
+    } finally {
       setLoading(false);
     }
-
-    fetchClient();
   }, [router.query.id, token]);
 
+  useEffect(() => {
+    fetchClient();
+  }, [fetchClient]);
+
   async function updateClient() {
-    if (!id) return;
+    if (!client?.id || !name.trim()) return;
     setSaving(true);
-    const res = await fetch(`/api/v1/client/update`, {
+    try {
+      const res = await fetch(`/api/v1/client/update`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        body: JSON.stringify({
+          id: client.id,
+          name: name.trim(),
+          email: email.trim(),
+          number: contactMethod.trim(),
+          contactName: contactMethod.trim(),
+        }),
+      }).then((r) => r.json());
+
+      if (res.success) {
+        toast({ title: "Client updated" });
+        fetchClient();
+      } else {
+        toast({
+          variant: "destructive",
+          title: "Update failed",
+          description: res.message || "Unable to update client.",
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function createBusinessUnit() {
+    if (!client?.id || !newBuName.trim()) return;
+    setCreatingBu(true);
+    try {
+      const slug = slugify(newBuSlug || `${client.name}-${newBuName}`);
+      const res = await fetch(
+        `/api/v1/clients/${client.id}/business-units`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify({ name: newBuName.trim(), slug }),
+        }
+      ).then((r) => r.json());
+
+      if (res.success) {
+        toast({
+          title: "Business Unit created",
+          description: `Authentik group: ${groupPrefix}${res.businessUnit.slug}`,
+        });
+        setNewBuName("");
+        setNewBuSlug("");
+        fetchClient();
+      } else {
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: res.message || "Unable to create Business Unit.",
+        });
+      }
+    } finally {
+      setCreatingBu(false);
+    }
+  }
+
+  async function toggleBuActive(bu: any) {
+    const res = await fetch(`/api/v1/business-units/${bu.id}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({ active: !bu.active }),
+    }).then((r) => r.json());
+
+    if (res.success) {
+      fetchClient();
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Cannot update Business Unit",
+        description: res.message || "Update failed.",
+      });
+    }
+  }
+
+  async function deleteBu(bu: any) {
+    if (!window.confirm(`Delete Business Unit "${bu.name}"?`)) return;
+    const res = await fetch(`/api/v1/business-units/${bu.id}`, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + token },
+    }).then((r) => r.json());
+
+    if (res.success) {
+      toast({ title: "Business Unit deleted" });
+      fetchClient();
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Cannot delete Business Unit",
+        description: res.message || "Delete failed.",
+      });
+    }
+  }
+
+  async function addMember(buId: string) {
+    const memberEmail = (memberEmails[buId] || "").trim();
+    const memberName = (memberNames[buId] || "").trim();
+    if (!memberEmail) return;
+
+    const res = await fetch(`/api/v1/business-units/${buId}/members`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + token,
       },
-      body: JSON.stringify({
-        id,
-        name,
-        email,
-        number: contactMethod,
-        contactName: contactMethod,
-      }),
+      body: JSON.stringify({ email: memberEmail, name: memberName || undefined }),
     }).then((r) => r.json());
 
-    setSaving(false);
-
-    if (res.success === true) {
-      toast({
-        variant: "default",
-        title: "Success",
-        description: "Client updated successfully",
-      });
-      router.push("/admin/clients");
+    if (res.success) {
+      toast({ title: "Member added", description: memberEmail });
+      setMemberEmails((prev) => ({ ...prev, [buId]: "" }));
+      setMemberNames((prev) => ({ ...prev, [buId]: "" }));
+      fetchClient();
     } else {
       toast({
         variant: "destructive",
-        title: "Error",
-        description: res.message || "Whoops! please wait and try again! 🤥",
+        title: "Unable to add member",
+        description: res.message || "Error adding member.",
       });
     }
   }
 
-  async function sendPasswordReset() {
-    if (!email) {
-      toast({
-        variant: "destructive",
-        title: "Missing email",
-        description: "Client must have an email address to send a reset link.",
-      });
-      return;
-    }
-    setSendingReset(true);
-    try {
-      const origin =
-        typeof window !== "undefined"
-          ? window.location.origin
-          : process.env.BASE_URL || "";
-      const link = `${origin}/auth/reset-password`;
-      const res = await fetch(`/api/v1/auth/password-reset`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ email, link }),
-      }).then((r) => r.json());
+  async function removeMember(buId: string, userId: string, source: string) {
+    const msg =
+      source === "oidc"
+        ? "This member is synced from Authentik SSO. Removing them here will be re-synced on their next OIDC login unless removed from the Authentik group. Continue?"
+        : "Remove this user from the Business Unit?";
+    if (!window.confirm(msg)) return;
 
-      if (res.success) {
-        toast({
-          variant: "default",
-          title: "Password reset email sent",
-          description: "The client will receive an email with reset instructions.",
-        });
-      } else {
-        toast({
-          variant: "destructive",
-          title: "Error",
-          description: res.message || "Unable to send reset email.",
-        });
+    const res = await fetch(
+      `/api/v1/business-units/${buId}/members/${userId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
       }
-    } catch (err) {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Unexpected error sending reset email.",
-      });
-    } finally {
-      setSendingReset(false);
+    ).then((r) => r.json());
+
+    if (res.success) {
+      fetchClient();
     }
   }
 
-  async function copyPasswordResetLink() {
-    if (!email) {
-      toast({
-        variant: "destructive",
-        title: "Missing email",
-        description: "Client must have an email address to generate a reset link.",
-      });
-      return;
-    }
-    setCopyingReset(true);
-    try {
-      const origin =
-        typeof window !== "undefined"
-          ? window.location.origin
-          : process.env.BASE_URL || "";
-      const link = `${origin}/auth/reset-password`;
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(link);
-        toast({
-          variant: "default",
-          title: "Reset link copied",
-          description: "The password reset link has been copied to your clipboard.",
-        });
-      } else {
-        // Fallback for browsers that don't support navigator.clipboard
-        try {
-          const textarea = document.createElement("textarea");
-          textarea.value = link;
-          textarea.style.position = "fixed";
-          textarea.style.left = "-9999px";
-          document.body.appendChild(textarea);
-          textarea.focus();
-          textarea.select();
-          const successful = document.execCommand("copy");
-          document.body.removeChild(textarea);
-
-          if (successful) {
-            toast({
-              variant: "default",
-              title: "Reset link copied",
-              description: "The password reset link has been copied to your clipboard.",
-            });
-          } else {
-            throw new Error("execCommand failed");
-          }
-        } catch {
-          toast({
-            variant: "destructive",
-            title: "Unable to copy",
-            description:
-              "We couldn't access the clipboard. Please copy the link from the address bar instead.",
-          });
-        }
-      }
-    } catch {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Unexpected error copying reset link.",
-      });
-    } finally {
-      setCopyingReset(false);
-    }
-  }
+  const businessUnits = client?.businessUnits || [];
+  const activeBuCount = businessUnits.filter((b: any) => b.active).length;
 
   return (
-    <div>
-      <main className="flex-1">
-        <div className="relative max-w-4xl mx-auto md:px-8 xl:px-0">
-          <div className="pt-10 pb-16 divide-y-2">
-            <div className="px-4 sm:px-6 md:px-0">
-              <h1 className="text-3xl font-extrabold text-foreground">
-                Edit client
-              </h1>
-            </div>
-            <div className="py-4">
-              {loading ? (
-                <p className="text-sm text-muted-foreground px-4">
-                  Loading client details...
-                </p>
-              ) : (
-                <>
-                  <div className="sm:flex sm:items-start">
-                    <div className="mt-3 text-center sm:mt-0 sm:text-left w-full">
-                      <div className="sm:flex sm:items-start">
-                        <div className="mt-3 text-center sm:mt-0 sm:text-left w-full">
-                          <h3 className="text-lg leading-6 font-medium text-foreground">
-                            Update client details
-                          </h3>
-                          <h3 className="text-xs font-normal text-foreground">
-                            All fields are required.
-                          </h3>
-                          <div className="mt-2 space-y-4">
-                            <input
-                              type="text"
-                              className="shadow-sm text-foreground bg-transparent focus:ring-indigo-500 focus:border-indigo-500 block w-3/4 sm:text-sm border-gray-300 rounded-md"
-                              placeholder="Enter client name here..."
-                              name="name"
-                              value={name}
-                              onChange={(e) => setName(e.target.value)}
-                            />
+    <main className="flex-1">
+      <div className="relative max-w-5xl mx-auto px-4 md:px-8 py-10 space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-3xl font-extrabold text-foreground">
+              {client?.name || "Client Details"}
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Manage account details, Business Units, Authentik group mappings, and aligned external users.
+            </p>
+          </div>
+          <Link
+            href="/admin/clients"
+            className="text-sm text-muted-foreground hover:text-foreground"
+          >
+            Back to Clients
+          </Link>
+        </div>
 
-                            <input
+        {loading ? (
+          <p className="text-sm text-muted-foreground">Loading client...</p>
+        ) : (
+          <>
+            <Card className="border-border/60 bg-card/80">
+              <CardHeader>
+                <CardTitle className="text-lg">Client Account</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-name">Client Name *</Label>
+                    <Input
+                      id="client-name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-email">Primary Email (optional)</Label>
+                    <Input
+                      id="client-email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="client-contact">Contact / Phone (optional)</Label>
+                    <Input
+                      id="client-contact"
+                      value={contactMethod}
+                      onChange={(e) => setContactMethod(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    disabled={!name.trim() || saving}
+                    onClick={updateClient}
+                  >
+                    {saving ? "Saving..." : "Save Client"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-border/60 bg-card/80">
+              <CardHeader>
+                <CardTitle className="text-lg">Business Units</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end rounded-md border border-border/60 bg-muted/20 p-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="new-bu-name">New Business Unit Name</Label>
+                    <Input
+                      id="new-bu-name"
+                      placeholder="e.g. Infrastructure"
+                      value={newBuName}
+                      onChange={(e) => setNewBuName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="new-bu-slug">Authentik Slug</Label>
+                    <Input
+                      id="new-bu-slug"
+                      placeholder={
+                        slugify(`${client?.name || ""}-${newBuName}`) ||
+                        "client-bu"
+                      }
+                      value={newBuSlug}
+                      onChange={(e) => setNewBuSlug(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    disabled={!newBuName.trim() || creatingBu}
+                    onClick={createBusinessUnit}
+                  >
+                    {creatingBu ? "Adding..." : "Add Business Unit"}
+                  </Button>
+                </div>
+
+                <div className="space-y-4">
+                  {businessUnits.map((bu: any) => {
+                    const isLastActive = bu.active && activeBuCount <= 1;
+                    return (
+                      <div
+                        key={bu.id}
+                        className="rounded-lg border border-border/70 bg-background/50 p-4 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <h3 className="text-base font-semibold text-foreground">
+                                {bu.name}
+                              </h3>
+                              <span
+                                className={`rounded px-2 py-0.5 text-xs font-medium ${
+                                  bu.active
+                                    ? "bg-emerald-500/15 text-emerald-400"
+                                    : "bg-muted text-muted-foreground"
+                                }`}
+                              >
+                                {bu.active ? "Active" : "Inactive"}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                              <span>
+                                Authentik group:{" "}
+                                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
+                                  {groupPrefix}
+                                  {bu.slug}
+                                </code>
+                              </span>
+                              <span>{bu._count?.members ?? 0} members</span>
+                              <span>{bu._count?.tickets ?? 0} tickets</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isLastActive}
+                              title={
+                                isLastActive
+                                  ? "Clients must have at least one active Business Unit"
+                                  : undefined
+                              }
+                              onClick={() => toggleBuActive(bu)}
+                            >
+                              {bu.active ? "Deactivate" : "Activate"}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isLastActive}
+                              title={
+                                isLastActive
+                                  ? "Clients must have at least one active Business Unit"
+                                  : undefined
+                              }
+                              className="text-destructive border-destructive/40 hover:bg-destructive/10"
+                              onClick={() => deleteBu(bu)}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-border/50 pt-3 space-y-3">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Aligned External Members
+                          </p>
+                          {(bu.members || []).length === 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                              No members yet. Users in Authentik group{" "}
+                              <code>
+                                {groupPrefix}
+                                {bu.slug}
+                              </code>{" "}
+                              are aligned automatically on SSO login, or add one manually below.
+                            </p>
+                          ) : (
+                            <div className="divide-y divide-border/50 rounded-md border border-border/50">
+                              {bu.members.map((m: any) => (
+                                <div
+                                  key={m.user.id}
+                                  className="flex items-center justify-between px-3 py-2 text-sm"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-medium text-foreground">
+                                      {m.user.name}
+                                    </span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {m.user.email}
+                                    </span>
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                      {m.source === "oidc"
+                                        ? "Authentik SSO"
+                                        : "Manual"}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="text-xs text-destructive hover:underline"
+                                    onClick={() =>
+                                      removeMember(bu.id, m.user.id, m.source)
+                                    }
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <Input
                               type="email"
-                              className="shadow-sm text-foreground bg-transparent focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md"
-                              placeholder="Enter email here...."
-                              value={email}
-                              onChange={(e) => setEmail(e.target.value)}
+                              placeholder="user@customer.com"
+                              value={memberEmails[bu.id] || ""}
+                              onChange={(e) =>
+                                setMemberEmails((prev) => ({
+                                  ...prev,
+                                  [bu.id]: e.target.value,
+                                }))
+                              }
                             />
-
-                            <input
-                              type="text"
-                              className="shadow-sm  text-foreground bg-transparent focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md"
-                              placeholder="Enter preferred contact method (e.g. phone, Discord, etc.) (optional)..."
-                              value={contactMethod}
-                              onChange={(e) => setContactMethod(e.target.value)}
+                            <Input
+                              placeholder="Display name (optional)"
+                              value={memberNames[bu.id] || ""}
+                              onChange={(e) =>
+                                setMemberNames((prev) => ({
+                                  ...prev,
+                                  [bu.id]: e.target.value,
+                                }))
+                              }
                             />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!(memberEmails[bu.id] || "").trim()}
+                              onClick={() => addMember(bu.id)}
+                            >
+                              Add Manual Member
+                            </Button>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  </div>
-                  <div className="mt-5 sm:mt-4 sm:flex sm:items-center sm:justify-between">
-                    <div className="flex flex-col sm:flex-row sm:space-x-3 space-y-3 sm:space-y-0">
-                      <button
-                        type="button"
-                        disabled={!isEnabled || saving}
-                        className="inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 disabled:bg-gray-400 disabled:cursor-not-allowed text-sm font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
-                        onClick={updateClient}
-                      >
-                        {saving ? "Saving..." : "Save changes"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sendingReset || !email}
-                        className="inline-flex justify-center rounded-md border border-primary/40 bg-background px-4 py-2 text-sm font-medium text-primary shadow-sm hover:bg-primary/10 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed"
-                        onClick={sendPasswordReset}
-                      >
-                        {sendingReset ? "Sending reset link..." : "Send password reset link"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={copyingReset || !email}
-                        className="inline-flex justify-center rounded-md border border-border/60 bg-background px-4 py-2 text-sm font-medium text-foreground shadow-sm hover:bg-accent/40 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed"
-                        onClick={copyPasswordResetLink}
-                      >
-                        {copyingReset ? "Copying..." : "Copy reset link"}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      </main>
-    </div>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          </>
+        )}
+      </div>
+    </main>
   );
 }
-

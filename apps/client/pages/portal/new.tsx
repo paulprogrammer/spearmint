@@ -53,6 +53,12 @@ export default function ClientTicketNew() {
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState(pri[0]?.name ?? "");
+  const userBusinessUnits = Array.isArray(user?.businessUnits)
+    ? user.businessUnits
+    : [];
+  const [businessUnitId, setBusinessUnitId] = useState<string>(
+    userBusinessUnits.length === 1 ? userBusinessUnits[0].id : ""
+  );
    const [files, setFiles] = useState<File[]>([]);
    const [isUploading, setIsUploading] = useState(false);
    const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -121,6 +127,18 @@ export default function ClientTicketNew() {
    }
 
   async function submitTicket() {
+    const resolvedBuId =
+      businessUnitId ||
+      (userBusinessUnits.length === 1 ? userBusinessUnits[0].id : "");
+    if (userBusinessUnits.length > 1 && !resolvedBuId) {
+      toast({
+        variant: "destructive",
+        title: "Business Unit required",
+        description: "Please select which Business Unit this ticket belongs to.",
+      });
+      return;
+    }
+
     setIsLoading(true);
     await fetch(`/api/v1/ticket/create`, {
       method: "POST",
@@ -139,6 +157,7 @@ export default function ClientTicketNew() {
         detail: description,
         priority,
         type: selectedType,
+        businessUnitId: resolvedBuId || undefined,
         createdBy: {
           id: user.id,
           name: user.name,
@@ -163,7 +182,8 @@ export default function ClientTicketNew() {
           toast({
             variant: "destructive",
             title: "Error",
-            description: "Please fill out all information and try again",
+            description:
+              res.message || "Please fill out all information and try again",
           });
         }
       });
@@ -191,6 +211,39 @@ export default function ClientTicketNew() {
           </span>
 
           <div className="my-6 flex flex-col space-y-4">
+            {userBusinessUnits.length === 1 && (
+              <div className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                Business Unit:{" "}
+                <span className="font-semibold text-foreground">
+                  {userBusinessUnits[0].clientName} /{" "}
+                  {userBusinessUnits[0].name}
+                </span>
+              </div>
+            )}
+
+            {userBusinessUnits.length > 1 && (
+              <div>
+                <Label className="text-sm text-foreground">
+                  Business Unit *
+                </Label>
+                <Select
+                  value={businessUnitId}
+                  onValueChange={setBusinessUnitId}
+                >
+                  <SelectTrigger className="mt-2 bg-background/60">
+                    <SelectValue placeholder="Select Business Unit" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {userBusinessUnits.map((bu: any) => (
+                      <SelectItem key={bu.id} value={bu.id}>
+                        {bu.clientName} / {bu.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             <div>
               <Label htmlFor="subject" className="text-sm text-foreground">
                 Subject

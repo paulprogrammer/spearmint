@@ -103,9 +103,10 @@ model User {
   Comment       Comment[]
   Session       Session[]
   TimeTracking  TimeTracking[]
-  notifications notifications[]
-  TicketFile    TicketFile[]
-  roles         Role[]
+  notifications  notifications[]
+  TicketFile     TicketFile[]
+  roles          Role[]
+  businessUnits  UserBusinessUnit[]
 }
 
 model Team {
@@ -145,13 +146,17 @@ model Ticket {
 
   team       Team?   @relation(fields: [teamId], references: [id])
   teamId     String?
-  assignedTo User?   @relation(fields: [userId], references: [id])
-  client     Client? @relation(fields: [clientId], references: [id])
-  clientId   String?
-  userId     String?
+  assignedTo     User?         @relation(fields: [userId], references: [id])
+  client         Client?       @relation(fields: [clientId], references: [id])
+  clientId       String?
+  businessUnit   BusinessUnit? @relation(fields: [businessUnitId], references: [id], onDelete: SetNull)
+  businessUnitId String?
+  userId         String?
 
   knowledgeBase knowledgeBase[]
   notifications notifications[]
+
+  @@index([businessUnitId])
 }
 
 model TimeTracking {
@@ -189,17 +194,49 @@ model Comment {
 }
 
 model Client {
-  id           String         @id @default(uuid())
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @default(now())
-  name         String
-  email        String         @unique
-  contactName  String
-  number       String?
-  notes        String?
-  tickets      Ticket[]
-  active       Boolean        @default(true)
-  TimeTracking TimeTracking[]
+  id            String         @id @default(uuid())
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @default(now())
+  name          String
+  email         String?
+  contactName   String?
+  number        String?
+  notes         String?
+  tickets       Ticket[]
+  businessUnits BusinessUnit[]
+  active        Boolean        @default(true)
+  TimeTracking  TimeTracking[]
+}
+
+model BusinessUnit {
+  id        String             @id @default(uuid())
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  name      String
+  slug      String             @unique
+  active    Boolean            @default(true)
+
+  clientId  String
+  client    Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  members   UserBusinessUnit[]
+  tickets   Ticket[]
+
+  @@unique([clientId, name])
+  @@index([clientId])
+}
+
+model UserBusinessUnit {
+  userId         String
+  businessUnitId String
+  source         String       @default("manual")
+  createdAt      DateTime     @default(now())
+
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessUnit   BusinessUnit @relation(fields: [businessUnitId], references: [id], onDelete: Cascade)
+
+  @@id([userId, businessUnitId])
+  @@index([businessUnitId])
 }
 
 model UserFile {

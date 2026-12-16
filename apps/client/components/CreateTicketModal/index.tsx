@@ -193,7 +193,7 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
     const body = {
       name: trimmedName,
       title: trimmedTitle,
-      company: companyId || undefined,
+      businessUnitId: companyId || undefined,
       email: trimmedEmail,
       detail: issue,
       priority,
@@ -460,20 +460,24 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
                             setCompanyId(value === "unassigned" ? "" : value)
                           }
                         >
-                          <SelectTrigger className="min-w-[172px] bg-background/60">
+                          <SelectTrigger className="min-w-[200px] bg-background/60">
                             <SelectValue
-                              placeholder={t("select_a_client")}
+                              placeholder="Select Business Unit"
                             />
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="unassigned">
                               Unassigned
                             </SelectItem>
-                            {options?.map((client: any) => (
-                              <SelectItem key={client.id} value={client.id}>
-                                {client.name}
-                              </SelectItem>
-                            ))}
+                            {(options || []).flatMap((client: any) =>
+                              (client.businessUnits || [])
+                                .filter((bu: any) => bu.active !== false)
+                                .map((bu: any) => (
+                                  <SelectItem key={bu.id} value={bu.id}>
+                                    {client.name} / {bu.name}
+                                  </SelectItem>
+                                ))
+                            )}
                           </SelectContent>
                         </Select>
 

@@ -1,5 +1,5 @@
 // UserContext.js
-import { getCookie } from "cookies-next";
+import { deleteCookie, getCookie } from "cookies-next";
 import { useRouter } from "next/router";
 import posthog from "posthog-js";
 import { PostHogProvider } from "posthog-js/react";
@@ -36,6 +36,9 @@ export const SessionProvider = ({ children }) => {
           if (res.user) {
             setUser(res.user);
             setLoading(false);
+          } else if (res.code === "no_business_unit") {
+            deleteCookie("session", { path: "/" });
+            router.push("/auth/login?error=no_business_unit");
           } else {
             console.error("Failed to fetch user profile");
             router.push("/auth/login");
