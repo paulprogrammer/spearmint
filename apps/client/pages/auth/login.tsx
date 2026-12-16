@@ -186,7 +186,7 @@ export default function Login({}) {
     <div className="min-h-screen bg-background flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <h2 className="mt-6 text-center text-3xl font-extrabold text-foreground">
-          Welcome to Pepperminto
+          Welcome to Spearmint
         </h2>
       </div>
 
@@ -200,7 +200,7 @@ export default function Login({}) {
                 Sign in to your workspace
               </CardTitle>
               <p className="text-sm text-muted-foreground">
-                Use your Pepperminto account to continue.
+                Use your Spearmint account to continue.
               </p>
             </CardHeader>
             <CardContent className="space-y-5">
@@ -318,10 +318,10 @@ export default function Login({}) {
 
         <div className="mt-8 text-center flex flex-col space-y-2">
           <span className="font-bold text-foreground">
-            Built with 💚 by Pepperminto Labs
+            Built by Barefoot Coders
           </span>
           
-          <a  href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://pepperminto.dev"}
+          <a  href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
             target="_blank"
             className="text-foreground"
           >

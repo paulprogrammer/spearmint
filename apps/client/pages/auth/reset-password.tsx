@@ -156,10 +156,10 @@ export default function Login({}) {
 
         <div className="mt-8 text-center flex flex-col space-y-2">
           <span className="font-bold text-foreground">
-            Built with 💚 by Pepperminto Labs
+            Built by Barefoot Coders
           </span>
           <a
-            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://pepperminto.dev"}
+            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
             target="_blank"
             className="text-foreground"
           >

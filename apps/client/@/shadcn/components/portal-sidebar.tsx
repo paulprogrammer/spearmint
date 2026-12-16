@@ -40,7 +40,7 @@ export function PortalSidebar({
   const data = {
     teams: [
       {
-        name: "Pepperminto",
+        name: "Spearmint",
         plan: `version: ${process.env.NEXT_PUBLIC_APP_VERSION}`,
       },
     ],
@@ -142,7 +142,7 @@ export function PortalSidebar({
           </div>
           <div className="grid flex-1 text-left text-sm leading-tight text-foreground group-data-[collapsible=icon]:hidden">
             <span className="truncate text-lg font-semibold text-foreground">
-              Pepperminto
+              Spearmint
             </span>
             <span className="truncate text-xs text-muted-foreground">
               {Array.isArray(user?.businessUnits) &&

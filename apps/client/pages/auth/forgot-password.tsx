@@ -42,11 +42,11 @@ export default function Login({}) {
   return (
     <div className="min-h-screen bg-background flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <a target="_blank" href={process.env.BASE_URL ?? "https://pepperminto.dev"}>
+        <a target="_blank" href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
           <img
             className="mx-auto h-36 w-auto"
             src="/login.svg"
-            alt="pepperminto.dev logo"
+            alt="Spearmint logo"
           />
         </a>
         <h2 className="mt-6 text-center text-3xl font-extrabold text-foreground">
@@ -107,10 +107,10 @@ export default function Login({}) {
 
         <div className="mt-8 text-center flex flex-col space-y-2">
           <span className="font-bold text-foreground">
-            Built with 💚 by Pepperminto Labs
+            Built by Barefoot Coders
           </span>
           <a
-            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://pepperminto.dev"}
+            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
             target="_blank"
             className="text-foreground"
           >

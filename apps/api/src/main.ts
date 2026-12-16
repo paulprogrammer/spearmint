@@ -205,8 +205,8 @@ server.register(async (app) => {
   app.register(swagger, {
     openapi: {
       info: {
-        title: "Pepperminto API",
-        description: "Pepperminto API documentation",
+        title: "Spearmint API",
+        description: "Spearmint API documentation",
         version: "0.3.1",
       },
       servers: [

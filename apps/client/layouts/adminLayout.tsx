@@ -164,9 +164,9 @@ export default function AdminLayout({ children }: any) {
                     <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-background px-6 pb-4 text-foreground">
                       <div className="flex align-middle flex-row h-14 items-center border-b-[1px]">
                         {/* <img className="h-8 w-auto" src="/logo.svg" alt="Workflow" /> */}
-                          <Link href={process.env.BASE_URL ?? "https://pepperminto.dev"}>
+                          <Link href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
                           <span className="text-3xl ml-2 hover:text-primary font-bold text-foreground">
-                            Pepperminto
+                            Spearmint
                           </span>
                         </Link>
                       </div>
@@ -215,9 +215,9 @@ export default function AdminLayout({ children }: any) {
             <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-background pb-4 text-foreground">
               <div className="flex align-middle flex-row h-14 items-center border-b px-6">
                 {/* <img className="h-8 w-auto" src="/logo.svg" alt="Workflow" /> */}
-                  <Link href={process.env.BASE_URL ?? "https://pepperminto.dev"}>
+                  <Link href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
                   <span className="text-3xl ml-2 hover:text-primary font-bold text-foreground">
-                    Pepperminto
+                    Spearmint
                   </span>
                 </Link>
               </div>
@@ -278,7 +278,7 @@ export default function AdminLayout({ children }: any) {
               <div className="flex flex-1 gap-x-4 self-stretch lg:gap-x-6 items-center">
                 <div className="sm:flex hidden w-full justify-start items-center space-x-6">
                   {user.isAdmin && (
-                    <Link href="https://github.com/DelilahSaturn/pepperminto/releases">
+                    <Link href="https://github.com/paulprogrammer/spearmint/releases">
                       <span className="inline-flex items-center rounded-md bg-green-700/10 px-3 py-2 text-xs font-medium text-green-600 ring-1 ring-inset ring-green-500/20">
                         Version {process.env.NEXT_PUBLIC_APP_VERSION}
                       </span>
@@ -309,7 +309,7 @@ export default function AdminLayout({ children }: any) {
 
                   {user.isAdmin && (
                     <Link
-                      href="https://github.com/DelilahSaturn/pepperminto/discussions"
+                      href="https://github.com/paulprogrammer/spearmint/discussions"
                       target="_blank"
                       className="hover:cursor-pointer"
                     >
@@ -334,10 +334,10 @@ export default function AdminLayout({ children }: any) {
             <footer className="border-t bg-background px-4 py-3 text-xs text-muted-foreground">
               <span>Source available at </span>
               <Link
-                href="https://github.com/DelilahSaturn/pepperminto"
+                href="https://github.com/paulprogrammer/spearmint"
                 className="underline underline-offset-4 hover:text-foreground"
               >
-                github.com/DelilahSaturn/pepperminto
+                github.com/paulprogrammer/spearmint
               </Link>
             </footer>
           </div>

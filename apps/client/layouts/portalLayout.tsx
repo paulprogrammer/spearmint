@@ -114,10 +114,10 @@ export default function PortalLayout({ children }: any) {
               <footer className="border-t bg-background px-4 py-3 text-xs text-muted-foreground">
                 <span>Source available at </span>
                 <Link
-                  href="https://github.com/DelilahSaturn/pepperminto"
+                  href="https://github.com/paulprogrammer/spearmint"
                   className="underline underline-offset-4 hover:text-foreground"
                 >
-                  github.com/DelilahSaturn/pepperminto
+                  github.com/paulprogrammer/spearmint
                 </Link>
               </footer>
             </div>

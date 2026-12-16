@@ -84,7 +84,7 @@ export default function Login({}) {
           <Card className="border-border/60 bg-card/80 shadow-lg backdrop-blur">
             <CardHeader className="space-y-2 text-center">
               <CardTitle className="text-xl text-foreground">
-                Sign up for Pepperminto
+                Sign up for Spearmint
               </CardTitle>
               <p className="text-sm text-muted-foreground">
                 External user registration.
@@ -186,10 +186,10 @@ export default function Login({}) {
 
         <div className="mt-8 text-center flex flex-col space-y-2">
           <span className="font-bold text-foreground">
-            Built with 💚 by Pepperminto Labs
+            Built by Barefoot Coders
           </span>
           <a
-            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://pepperminto.dev"}
+            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
             target="_blank"
             className="text-foreground"
           >

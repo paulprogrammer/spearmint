@@ -48,7 +48,7 @@ export default function ShadLayout({ children }: any) {
                   <SidebarTrigger title="[" className="text-muted-foreground" />
                   <div className="hidden w-full items-center justify-start space-x-6 sm:flex">
                     {user.isAdmin && (
-                      <Link href="https://github.com/DelilahSaturn/pepperminto/releases">
+                      <Link href="https://github.com/paulprogrammer/spearmint/releases">
                         <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
                           Version {process.env.NEXT_PUBLIC_APP_VERSION}
                         </span>
@@ -87,7 +87,7 @@ export default function ShadLayout({ children }: any) {
 
                     {user.isAdmin && (
                       <Link
-                        href="https://github.com/DelilahSaturn/pepperminto/discussions"
+                        href="https://github.com/paulprogrammer/spearmint/discussions"
                         target="_blank"
                         className="hover:cursor-pointer"
                       >
