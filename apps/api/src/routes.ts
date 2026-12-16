@@ -4,6 +4,7 @@ import { businessUnitRoutes } from "./controllers/businessUnits";
 import { clientRoutes } from "./controllers/clients";
 import { configRoutes } from "./controllers/config";
 import { dataRoutes } from "./controllers/data";
+import { healthRoutes } from "./controllers/health";
 import { knowledgeBaseRoutes } from "./controllers/knowledgeBase";
 import { notebookRoutes } from "./controllers/notebook";
 import { emailQueueRoutes } from "./controllers/queue";
@@ -15,6 +16,7 @@ import { userRoutes } from "./controllers/users";
 import { webhookRoutes } from "./controllers/webhooks";
 
 export function registerRoutes(fastify: FastifyInstance) {
+  healthRoutes(fastify);
   authRoutes(fastify);
   emailQueueRoutes(fastify);
   dataRoutes(fastify);

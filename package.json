@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "peppermint",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev --parallel",

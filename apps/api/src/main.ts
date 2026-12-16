@@ -36,6 +36,16 @@ const publicRoutes = new Set([
   "/api/v1/auth/oauth/callback",
   "/api/v1/auth/password-reset",
   "/",
+  "/livez",
+  "/readyz",
+  "/healthz",
+  "/healthz/shallow",
+  "/healthz/deep",
+  "/api/v1/livez",
+  "/api/v1/readyz",
+  "/api/v1/healthz",
+  "/api/v1/healthz/shallow",
+  "/api/v1/healthz/deep",
   "/api/v1/auth/login",
   "/api/v1/auth/user/register/external",
   "/api/v1/ticket/public/create",
@@ -197,7 +207,7 @@ server.register(async (app) => {
       info: {
         title: "Pepperminto API",
         description: "Pepperminto API documentation",
-        version: "0.3.0",
+        version: "0.3.1",
       },
       servers: [
         {

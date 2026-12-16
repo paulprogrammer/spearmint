@@ -8,11 +8,33 @@ server {
     gzip on;
     gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
 
-    # Lightweight health endpoint for Kubernetes probes and GCP HealthCheckPolicy
+    # Tripartite health and readiness endpoints for Kubernetes probes and GCP HealthCheckPolicy
+    location = /livez {
+        access_log off;
+        add_header Content-Type application/json;
+        return 200 '{"status":"ok","healthy":true,"check":"liveness"}';
+    }
+    location = /readyz {
+        access_log off;
+        add_header Content-Type application/json;
+        return 200 '{"status":"ok","healthy":true,"check":"readiness"}';
+    }
     location = /healthz {
         access_log off;
         add_header Content-Type application/json;
-        return 200 '{"healthy":true}';
+        return 200 '{"status":"ok","healthy":true,"check":"shallow"}';
+    }
+    location = /healthz/shallow {
+        access_log off;
+        add_header Content-Type application/json;
+        return 200 '{"status":"ok","healthy":true,"check":"shallow"}';
+    }
+    location = /healthz/deep {
+        access_log off;
+        proxy_pass http://${API_UPSTREAM}/healthz/deep;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
     }
 
     # Proxy API requests to the separate Pepperminto API service when accessed via Nginx
