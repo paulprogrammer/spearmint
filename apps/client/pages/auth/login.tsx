@@ -16,6 +16,15 @@ export default function Login({}) {
   const [status, setStatus] = useState("idle");
   const [auth, setAuth] = useState("oauth");
   const [url, setUrl] = useState("");
+  const [oidcLabel, setOidcLabel] = useState("Sign in with External Account");
+  const [localLoginEnabled, setLocalLoginEnabled] = useState<boolean | null>(
+    null
+  );
+  const [iap, setIap] = useState<{
+    enabled: boolean;
+    loginUrl: string;
+    assertionPresent: boolean;
+  } | null>(null);
 
   async function postData() {
     try {
@@ -40,9 +49,10 @@ export default function Login({}) {
           } else {
             toast({
               variant: "destructive",
-              title: "Error",
+              title: "Sign-in Failed",
               description:
-                "There was an error logging in, please try again. If this issue persists, please contact support via the discord.",
+                res.message ||
+                "There was an error logging in, please try again.",
             });
           }
         });
@@ -57,30 +67,112 @@ export default function Login({}) {
     }
   }
 
-  async function oidcLogin() {
-    await fetch(`/api/v1/auth/check`, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success && res.url) {
-          setUrl(res.url);
+  async function checkAuthMethods() {
+    try {
+      const res = await fetch(`/api/v1/auth/check`, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+      }).then((r) => r.json());
+
+      if (res.success && res.url) {
+        setUrl(res.url);
+      }
+
+      if (res.oidcLabel) {
+        setOidcLabel(res.oidcLabel);
+      }
+
+      setLocalLoginEnabled(res.localLoginEnabled !== false);
+
+      if (res.iap) {
+        setIap(res.iap);
+        if (res.iap.enabled && res.iap.assertionPresent && !router.query.error) {
+          setStatus("loading");
+          const iapRes = await fetch(`/api/v1/auth/iap/session`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+          }).then((r) => r.json());
+
+          if (iapRes.success && iapRes.token) {
+            setCookie("session", iapRes.token, { path: "/" });
+            router.push(iapRes.onboarding ? "/onboarding" : "/");
+            return;
+          }
+          setStatus("idle");
+          toast({
+            variant: "destructive",
+            title: "SSO Sign-in Failed",
+            description:
+              iapRes.message || "Unable to complete Barefoot Coders SSO login.",
+          });
         }
-      });
+      }
+    } catch (error) {
+      console.error("Failed to check auth methods:", error);
+      setLocalLoginEnabled(true);
+      setStatus("idle");
+    }
   }
 
   useEffect(() => {
-    oidcLogin();
+    checkAuthMethods();
   }, []);
 
   useEffect(() => {
     if (router.query.error) {
-      toast({
-        variant: "destructive",
+      const errorCode = String(router.query.error);
+      const errorMessages: Record<string, { title: string; description: string }> = {
+        domain_not_allowed: {
+          title: "Unauthorized Domain",
+          description:
+            "Only barefootcoders.com accounts can sign in with Barefoot Coders SSO. External users should sign in with email and password.",
+        },
+        missing_assertion: {
+          title: "SSO Header Missing",
+          description:
+            "No Google Cloud IAP assertion was received. Please try signing in again through Barefoot Coders SSO.",
+        },
+        invalid_assertion: {
+          title: "Invalid SSO Assertion",
+          description:
+            "Your Google Cloud IAP session could not be verified. Please refresh and try again.",
+        },
+        iap_misconfigured: {
+          title: "SSO Misconfigured",
+          description:
+            "Google Cloud IAP is enabled on this server without a configured audience. Contact your administrator.",
+        },
+        iap_disabled: {
+          title: "SSO Disabled",
+          description: "Google Cloud IAP SSO is not enabled on this server.",
+        },
+        iap_failed: {
+          title: "SSO Sign-in Failed",
+          description:
+            "Unable to complete Barefoot Coders SSO login. Please try again or contact an administrator.",
+        },
+        use_iap_sso: {
+          title: "Use Barefoot Coders SSO",
+          description:
+            "Barefoot Coders accounts must sign in using the Barefoot Coders SSO button.",
+        },
+        oidc_error: {
+          title: "External Sign-in Failed",
+          description:
+            "Unable to complete external SSO sign-in. Please try again or contact support.",
+        },
+      };
+
+      const mapped = errorMessages[errorCode] || {
         title: "Account Error - No Account Found",
         description:
           "It looks like you have tried to use SSO with an account that does not exist. Please try again or contact your admin to get you set up first.",
+      };
+
+      toast({
+        variant: "destructive",
+        title: mapped.title,
+        description: mapped.description,
       });
     }
   }, [router]);
@@ -107,78 +199,97 @@ export default function Login({}) {
               </p>
             </CardHeader>
             <CardContent className="space-y-5">
-              <div>
-                <Label htmlFor="email" className="text-sm text-foreground">
-                  Email address
-                </Label>
-                <div className="mt-2">
-                  <Input
-                    id="email"
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    required
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="bg-background/60"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        postData();
-                      }
-                    }}
-                  />
-                </div>
-              </div>
+              {localLoginEnabled !== false && (
+                <>
+                  <div>
+                    <Label htmlFor="email" className="text-sm text-foreground">
+                      Email address
+                    </Label>
+                    <div className="mt-2">
+                      <Input
+                        id="email"
+                        name="email"
+                        type="email"
+                        autoComplete="email"
+                        required
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="bg-background/60"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            postData();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
 
-              <div>
-                <Label htmlFor="password" className="text-sm text-foreground">
-                  Password
-                </Label>
-                <div className="mt-2">
-                  <Input
-                    id="password"
-                    name="password"
-                    type="password"
-                    autoComplete="password"
-                    required
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="bg-background/60"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        postData();
-                      }
-                    }}
-                  />
-                </div>
-              </div>
+                  <div>
+                    <Label htmlFor="password" className="text-sm text-foreground">
+                      Password
+                    </Label>
+                    <div className="mt-2">
+                      <Input
+                        id="password"
+                        name="password"
+                        type="password"
+                        autoComplete="password"
+                        required
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="bg-background/60"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            postData();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex items-center justify-between">
-                <div className="text-sm">
-                  <Link
-                    href="/auth/forgot-password"
-                    className="font-medium text-primary hover:text-primary/80"
-                  >
-                    Forgot your password?
-                  </Link>
-                </div>
-              </div>
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm">
+                      <Link
+                        href="/auth/forgot-password"
+                        className="font-medium text-primary hover:text-primary/80"
+                      >
+                        Forgot your password?
+                      </Link>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="flex flex-col space-y-4">
-                <Button
-                  type="submit"
-                  onClick={postData}
-                  className="w-full"
-                >
-                  Sign In
-                </Button>
+                {localLoginEnabled !== false && (
+                  <Button
+                    type="submit"
+                    onClick={postData}
+                    className="w-full"
+                  >
+                    Sign In
+                  </Button>
+                )}
+
+                {iap?.enabled && (
+                  <Button
+                    type="button"
+                    variant={localLoginEnabled === false ? "default" : "outline"}
+                    className="w-full"
+                    onClick={() => {
+                      window.location.href = iap.loginUrl;
+                    }}
+                  >
+                    Sign in with Barefoot Coders SSO
+                  </Button>
+                )}
 
                 {url && (
                   <Button
-                    type="submit"
+                    type="button"
                     variant="outline"
                     className="w-full"
                     onClick={() => { window.location.href = url; }}
                   >
-                    Sign in with OIDC
+                    {oidcLabel}
                   </Button>
                 )}
               </div>

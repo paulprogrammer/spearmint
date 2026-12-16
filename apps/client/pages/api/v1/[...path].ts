@@ -30,6 +30,10 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
       path: `${baseUrl.pathname}${baseUrl.search}`,
       headers: {
         ...req.headers,
+        "x-forwarded-host":
+          (req.headers["x-forwarded-host"] as string) ||
+          req.headers.host ||
+          "",
         host: baseUrl.host,
       },
     },
@@ -37,7 +41,7 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
       res.statusCode = proxyRes.statusCode || 500;
       Object.entries(proxyRes.headers).forEach(([key, value]) => {
         if (typeof value !== "undefined") {
-          res.setHeader(key, value as string);
+          res.setHeader(key, value);
         }
       });
       proxyRes.pipe(res);

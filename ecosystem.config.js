@@ -4,7 +4,7 @@ module.exports = {
       name: "client",
       script: "node",
       args: "server.js",
-      cwd: "apps/client",
+      cwd: "client/apps/client",
       instances: "1",
       autorestart: true,
       watch: false,

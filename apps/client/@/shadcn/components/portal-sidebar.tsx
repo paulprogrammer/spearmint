@@ -41,7 +41,7 @@ export function PortalSidebar({
     teams: [
       {
         name: "Pepperminto",
-        plan: "version: 0.1.3",
+        plan: `version: ${process.env.NEXT_PUBLIC_APP_VERSION}`,
       },
     ],
     navMain: [
@@ -145,7 +145,7 @@ export function PortalSidebar({
               Pepperminto
             </span>
             <span className="truncate text-xs text-muted-foreground">
-              version: 0.1.3
+              version: {process.env.NEXT_PUBLIC_APP_VERSION}
             </span>
           </div>
         </div>

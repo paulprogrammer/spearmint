@@ -6,11 +6,23 @@ import jwt from "jsonwebtoken";
 import { LRUCache } from "lru-cache";
 import * as oidcClient from "openid-client";
 import { AuthorizationCode } from "simple-oauth2";
-import { getOAuthProvider, getOidcConfig } from "../lib/auth";
+import {
+  getEnvOidcConfig,
+  getOAuthProvider,
+  getOidcConfig,
+  isLocalLoginEnabled,
+} from "../lib/auth";
 import { track } from "../lib/hog";
+import {
+  getIapConfig,
+  IAP_ASSERTION_HEADER,
+  IapAuthError,
+  isIapDomainEmail,
+  verifyIapAssertion,
+} from "../lib/iap";
 import { forgotPassword } from "../lib/nodemailer/auth/forgot-password";
 import { requirePermission } from "../lib/roles";
-import { checkSession } from "../lib/session";
+import { checkSession, createUserSession } from "../lib/session";
 import { getOAuthClient } from "../lib/utils/oauth_client";
 import { getOidcClient } from "../lib/utils/oidc_client";
 import { prisma } from "../prisma";
@@ -55,6 +67,67 @@ async function tracking(event: string, properties: any) {
     properties: properties,
     distinctId: "uuid",
   });
+}
+
+function buildSessionCookie(token: string, request: FastifyRequest): string {
+  const forwardedProto = String(request.headers["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  const isSecure =
+    forwardedProto === "https" ||
+    request.protocol === "https" ||
+    process.env.NODE_ENV === "production";
+
+  const parts = [
+    `session=${encodeURIComponent(token)}`,
+    "Path=/",
+    `Max-Age=${8 * 60 * 60}`,
+    "SameSite=Lax",
+  ];
+  if (isSecure) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+function serializeAuthUser(user: any) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    isAdmin: user.isAdmin,
+    language: user.language,
+    ticket_created: user.notify_ticket_created,
+    ticket_status_changed: user.notify_ticket_status_changed,
+    ticket_comments: user.notify_ticket_comments,
+    ticket_assigned: user.notify_ticket_assigned,
+    firstLogin: user.firstLogin,
+    external_user: user.external_user,
+  };
+}
+
+async function provisionOrLoadIapUser(email: string, name: string) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+  });
+
+  const user = await prisma.user.upsert({
+    where: { email: normalizedEmail },
+    update: {},
+    create: {
+      email: normalizedEmail,
+      password: null,
+      name: name || normalizedEmail.split("@")[0] || "Staff User",
+      isAdmin: true,
+      language: "en",
+      external_user: false,
+      firstLogin: true,
+    },
+  });
+
+  return { user, isNewUser: !existing };
 }
 
 export function authRoutes(fastify: FastifyInstance) {
@@ -168,6 +241,17 @@ export function authRoutes(fastify: FastifyInstance) {
         language: string;
       };
       const normalizedEmail = String(email || "").trim().toLowerCase();
+      const iapConfig = getIapConfig();
+      if (
+        iapConfig.enabled &&
+        isIapDomainEmail(normalizedEmail, iapConfig.allowedDomains)
+      ) {
+        return reply.code(403).send({
+          success: false,
+          message:
+            "Barefoot Coders accounts must sign in using Barefoot Coders SSO.",
+        });
+      }
       const normalizedNameRaw = typeof name === "string" ? name.trim() : "";
       const fallbackName =
         normalizedEmail && normalizedEmail.includes("@")
@@ -416,10 +500,30 @@ export function authRoutes(fastify: FastifyInstance) {
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
+      if (!isLocalLoginEnabled()) {
+        return reply.code(403).send({
+          success: false,
+          message: "Local password login is disabled. Please use SSO to sign in.",
+        });
+      }
+
       let { email, password } = request.body as {
         email: string;
         password: string;
       };
+
+      const normalizedEmail = String(email || "").trim().toLowerCase();
+      const iapConfig = getIapConfig();
+      if (
+        iapConfig.enabled &&
+        isIapDomainEmail(normalizedEmail, iapConfig.allowedDomains)
+      ) {
+        return reply.code(403).send({
+          success: false,
+          message:
+            "Barefoot Coders accounts must sign in using Barefoot Coders SSO.",
+        });
+      }
 
       let user = await prisma.user.findUnique({
         where: { email },
@@ -512,6 +616,48 @@ export function authRoutes(fastify: FastifyInstance) {
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
+      const iapConfig = getIapConfig();
+      const localLoginEnabled = isLocalLoginEnabled();
+      const iapMeta = {
+        enabled: iapConfig.enabled,
+        loginUrl: iapConfig.loginUrl,
+        assertionPresent: Boolean(
+          iapConfig.enabled && request.headers[IAP_ASSERTION_HEADER]
+        ),
+      };
+
+      const envOidcConfig = getEnvOidcConfig(request);
+      if (envOidcConfig) {
+        const oidcConfig = await getOidcClient(envOidcConfig);
+        const codeVerifier = oidcClient.randomPKCECodeVerifier();
+        const codeChallenge =
+          await oidcClient.calculatePKCECodeChallenge(codeVerifier);
+        const state = oidcClient.randomState();
+
+        cache.set(state, {
+          codeVerifier,
+          redirectUri: envOidcConfig.redirectUri,
+        });
+
+        const url = oidcClient.buildAuthorizationUrl(oidcConfig, {
+          scope: "openid email profile",
+          response_type: "code",
+          redirect_uri: envOidcConfig.redirectUri,
+          code_challenge: codeChallenge,
+          code_challenge_method: "S256",
+          state,
+        });
+
+        return reply.send({
+          type: "oidc",
+          success: true,
+          url: url.toString(),
+          oidcLabel: envOidcConfig.buttonLabel,
+          localLoginEnabled,
+          iap: iapMeta,
+        });
+      }
+
       const authtype = await prisma.config.findMany({
         where: {
           sso_active: true,
@@ -523,6 +669,8 @@ export function authRoutes(fastify: FastifyInstance) {
           success: true,
           message: "SSO not enabled",
           oauth: false,
+          localLoginEnabled,
+          iap: iapMeta,
         });
       }
 
@@ -534,13 +682,15 @@ export function authRoutes(fastify: FastifyInstance) {
           success: true,
           message: "SSO not enabled",
           oauth: false,
+          localLoginEnabled,
+          iap: iapMeta,
         });
       }
 
       // Find out which config type it is, then action accordinly
       switch (provider) {
         case "oidc":
-          const config = await getOidcConfig();
+          const config = await getOidcConfig(request);
           if (!config) {
             return reply
               .code(500)
@@ -556,6 +706,7 @@ export function authRoutes(fastify: FastifyInstance) {
 
           cache.set(state, {
             codeVerifier: codeVerifier,
+            redirectUri: config.redirectUri,
           });
 
           const url = oidcClient.buildAuthorizationUrl(oidcConfig, {
@@ -571,6 +722,9 @@ export function authRoutes(fastify: FastifyInstance) {
             type: "oidc",
             success: true,
             url: url.toString(),
+            oidcLabel: config.buttonLabel,
+            localLoginEnabled,
+            iap: iapMeta,
           });
 
           break;
@@ -598,11 +752,137 @@ export function authRoutes(fastify: FastifyInstance) {
             type: "oauth",
             success: true,
             url: uri,
+            localLoginEnabled,
+            iap: iapMeta,
           });
 
           break;
         default:
+          reply.send({
+            success: true,
+            oauth: false,
+            localLoginEnabled,
+            iap: iapMeta,
+          });
           break;
+      }
+    }
+  );
+
+  // Google Cloud IAP SSO browser redirect login route
+  fastify.get(
+    "/api/v1/auth/iap/login",
+    {
+      schema: {
+        description:
+          "Authenticates a staff user via a Google Cloud IAP JWT assertion, mints a Pepperminto session cookie, and redirects into the app.",
+        response: {
+          302: {
+            type: "null",
+          },
+        },
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const accept = String(request.headers.accept || "");
+      const wantsHtml = accept.includes("text/html");
+
+      try {
+        const verified = await verifyIapAssertion(
+          request.headers[IAP_ASSERTION_HEADER]
+        );
+        const { user, isNewUser } = await provisionOrLoadIapUser(
+          verified.email,
+          verified.name
+        );
+
+        await tracking(
+          isNewUser ? "user_created_iap" : "user_logged_in_iap",
+          {}
+        );
+
+        const { token } = await createUserSession(user.id, request);
+        reply.header("Set-Cookie", buildSessionCookie(token, request));
+        return reply.redirect(user.firstLogin ? "/onboarding" : "/");
+      } catch (err: any) {
+        const statusCode =
+          err instanceof IapAuthError ? err.statusCode : 500;
+        const code = err instanceof IapAuthError ? err.code : "iap_failed";
+        const message = err?.message || "IAP authentication failed";
+
+        request.log.error({ err, code }, "IAP login failed");
+
+        if (wantsHtml) {
+          return reply.redirect(`/auth/login?error=${encodeURIComponent(code)}`);
+        }
+
+        return reply.code(statusCode).send({
+          success: false,
+          code,
+          message,
+        });
+      }
+    }
+  );
+
+  // Google Cloud IAP SSO JSON session exchange route
+  fastify.post(
+    "/api/v1/auth/iap/session",
+    {
+      schema: {
+        description:
+          "Verifies a Google Cloud IAP JWT assertion header and returns a Pepperminto session token and user profile.",
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              success: { type: "boolean" },
+              token: { type: "string" },
+              onboarding: { type: "boolean" },
+              user: { type: "object", additionalProperties: true },
+            },
+            additionalProperties: true,
+          },
+        },
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const verified = await verifyIapAssertion(
+          request.headers[IAP_ASSERTION_HEADER]
+        );
+        const { user, isNewUser } = await provisionOrLoadIapUser(
+          verified.email,
+          verified.name
+        );
+
+        await tracking(
+          isNewUser ? "user_created_iap" : "user_logged_in_iap",
+          {}
+        );
+
+        const { token } = await createUserSession(user.id, request);
+        reply.header("Set-Cookie", buildSessionCookie(token, request));
+
+        return reply.send({
+          success: true,
+          token,
+          onboarding: user.firstLogin,
+          user: serializeAuthUser(user),
+        });
+      } catch (err: any) {
+        const statusCode =
+          err instanceof IapAuthError ? err.statusCode : 500;
+        const code = err instanceof IapAuthError ? err.code : "iap_failed";
+        const message = err?.message || "IAP authentication failed";
+
+        request.log.error({ err, code }, "IAP session exchange failed");
+
+        return reply.code(statusCode).send({
+          success: false,
+          code,
+          message,
+        });
       }
     }
   );
@@ -627,7 +907,7 @@ export function authRoutes(fastify: FastifyInstance) {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
-        const oidc = await getOidcConfig();
+        const oidc = await getOidcConfig(request);
 
         const oidcConfig = await getOidcClient(oidc);
         if (!oidcConfig) {
@@ -656,7 +936,7 @@ export function authRoutes(fastify: FastifyInstance) {
           return reply.status(400).send("Invalid or expired session");
         }
 
-        const { codeVerifier } = sessionData;
+        const { codeVerifier, redirectUri: cachedRedirectUri } = sessionData;
 
         // Handle the case where codeVerifier is not found
         if (!codeVerifier) {
@@ -667,7 +947,7 @@ export function authRoutes(fastify: FastifyInstance) {
         // currentUrl is the API callback URL, but the IdP has the client-facing
         // redirectUri registered. We must pass a URL with that path but keep the
         // code/state query params so the token exchange succeeds.
-        const redirectUrl = new URL(oidc.redirectUri);
+        const redirectUrl = new URL(cachedRedirectUri || oidc.redirectUri);
         redirectUrl.search = currentUrl.search;
 
         let tokens = await oidcClient.authorizationCodeGrant(
@@ -694,7 +974,9 @@ export function authRoutes(fastify: FastifyInstance) {
           claims?.sub ?? oidcClient.skipSubjectCheck
         );
 
-        const userEmail = userInfo.email;
+        const rawEmail =
+          typeof userInfo.email === "string" ? userInfo.email : "";
+        const userEmail = rawEmail.trim().toLowerCase();
         if (!userEmail) {
           return reply.status(400).send({
             success: false,
@@ -702,52 +984,78 @@ export function authRoutes(fastify: FastifyInstance) {
           });
         }
 
+        const iapConfig = getIapConfig();
+        if (
+          iapConfig.enabled &&
+          isIapDomainEmail(userEmail, iapConfig.allowedDomains)
+        ) {
+          return reply.status(403).send({
+            success: false,
+            code: "use_iap_sso",
+            error:
+              "Barefoot Coders accounts must sign in using Barefoot Coders SSO.",
+          });
+        }
+
+        const displayName =
+          (typeof userInfo.name === "string" && userInfo.name.trim()) ||
+          userEmail.split("@")[0] ||
+          "Customer";
+
         // Use upsert so concurrent logins don't cause a duplicate-key race condition.
-        // Existing users are left unchanged; new users are provisioned automatically.
-        const isNewUser = !(await prisma.user.findUnique({ where: { email: userEmail } }));
+        // Non-Barefoot OIDC users are provisioned as external portal users.
+        const isNewUser = !(await prisma.user.findUnique({
+          where: { email: userEmail },
+        }));
 
         const user = await prisma.user.upsert({
           where: { email: userEmail },
           update: {}, // existing users: no changes on login
           create: {
             email: userEmail,
-            password: await bcrypt.hash(generateRandomPassword(12), 10),
-            name: userInfo.name || userEmail.split("@")[0] || "New User",
+            password: null,
+            name: displayName,
             isAdmin: false,
             language: "en",
-            external_user: false,
-            firstLogin: true,
+            external_user: true,
+            firstLogin: false,
           },
         });
 
-        await tracking(isNewUser ? "user_created_oidc" : "user_logged_in_oidc", {});
+        // Auto-create a matching Client record so tickets can be linked/assigned.
+        try {
+          await prisma.client.upsert({
+            where: { email: userEmail },
+            create: {
+              email: userEmail,
+              name: displayName,
+              contactName: displayName,
+              number: null,
+            },
+            update: {
+              name: displayName,
+              contactName: displayName,
+            },
+          });
+        } catch {
+          // client may already exist
+        }
 
-        const secret = Buffer.from(process.env.SECRET!, "base64");
-
-        // Issue JWT token
-        let signed_token = jwt.sign(
-          {
-            data: { id: user.id, sessionId: crypto.randomBytes(32).toString("hex") },
-          },
-          secret,
-          { expiresIn: "8h" }
+        await tracking(
+          isNewUser ? "user_created_oidc" : "user_logged_in_oidc",
+          {}
         );
 
-        // Create a session
-        await prisma.session.create({
-          data: {
-            userId: user.id,
-            sessionToken: signed_token,
-            expires: new Date(Date.now() + 8 * 60 * 60 * 1000),
-            userAgent: request.headers["user-agent"] || "",
-            ipAddress: request.ip,
-          },
-        });
+        const { token: signed_token } = await createUserSession(
+          user.id,
+          request
+        );
 
         // Send Response
         reply.send({
           token: signed_token,
           onboarding: user.firstLogin,
+          external_user: user.external_user,
           success: true,
         });
       } catch (error: any) {

@@ -1,6 +1,48 @@
+import crypto from "crypto";
 import { FastifyRequest } from "fastify";
 import jwt from "jsonwebtoken";
 import { prisma } from "../prisma";
+
+const SESSION_DURATION_MS = 8 * 60 * 60 * 1000; // 8 hours
+
+export async function createUserSession(
+  userId: string,
+  request: FastifyRequest
+): Promise<{ token: string; expires: Date }> {
+  const b64Secret = process.env.SECRET;
+  if (!b64Secret) {
+    throw new Error("SECRET environment variable is not configured");
+  }
+
+  const secret = Buffer.from(b64Secret, "base64");
+  const token = jwt.sign(
+    {
+      data: {
+        id: userId,
+        sessionId: crypto.randomBytes(32).toString("hex"),
+      },
+    },
+    secret,
+    {
+      expiresIn: "8h",
+      algorithm: "HS256",
+    }
+  );
+
+  const expires = new Date(Date.now() + SESSION_DURATION_MS);
+
+  await prisma.session.create({
+    data: {
+      userId,
+      sessionToken: token,
+      expires,
+      userAgent: request.headers["user-agent"] || "",
+      ipAddress: request.ip,
+    },
+  });
+
+  return { token, expires };
+}
 
 // Checks session token and returns user object
 export async function checkSession(request: FastifyRequest) {

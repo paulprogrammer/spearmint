@@ -1,5 +1,6 @@
 const removeImports = require("next-remove-imports")();
 const nextTranslate = require("next-translate-plugin");
+const { version: appVersion } = require("./package.json");
 
 module.exports = nextTranslate(
   removeImports({
@@ -12,6 +13,7 @@ module.exports = nextTranslate(
       BASE_URL: process.env.BASE_URL,
       DASHBOARD_URL: process.env.DASHBOARD_URL,
       KNOWLEDGE_BASE_URL: process.env.KNOWLEDGE_BASE_URL,
+      NEXT_PUBLIC_APP_VERSION: appVersion,
     },
   })
 );

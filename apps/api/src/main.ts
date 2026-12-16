@@ -63,6 +63,7 @@ function isPublicRoute(url: string) {
     normalized.startsWith("/api/v1/auth/password-reset") ||
     normalized.startsWith("/api/v1/auth/oidc/") ||
     normalized.startsWith("/api/v1/auth/oauth/") ||
+    normalized.startsWith("/api/v1/auth/iap/") ||
     normalized.startsWith("/docs/") ||
     normalized.startsWith("/api/v1/knowledge-base/public") ||
     normalized.startsWith("/api/v1/storage/public/")
@@ -195,7 +196,7 @@ server.register(async (app) => {
       info: {
         title: "Pepperminto API",
         description: "Pepperminto API documentation",
-        version: "0.1.3",
+        version: "0.2.2",
       },
       servers: [
         {

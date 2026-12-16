@@ -24,18 +24,27 @@ export default function Login() {
       const sso = await res.json();
 
       if (!sso.success) {
-        const errorParam = res.status >= 500 ? "oidc_error" : "account_not_found";
-        router.push(`/auth/login?error=${errorParam}`);
+        const errorParam =
+          sso.code || (res.status >= 500 ? "oidc_error" : "account_not_found");
+        router.push(`/auth/login?error=${encodeURIComponent(errorParam)}`);
       } else {
-        setandRedirect(sso.token, sso.onboarding);
+        setandRedirect(sso.token, sso.onboarding, Boolean(sso.external_user));
       }
     } catch {
       router.push("/auth/login?error=oidc_error");
     }
   }
 
-  function setandRedirect(token: string, onboarding: boolean) {
+  function setandRedirect(
+    token: string,
+    onboarding: boolean,
+    isExternal: boolean
+  ) {
     setCookie("session", token, { maxAge: 60 * 6 * 24, path: "/" });
+    if (isExternal) {
+      router.push("/portal");
+      return;
+    }
     router.push(onboarding ? "/onboarding" : "/");
   }
 
