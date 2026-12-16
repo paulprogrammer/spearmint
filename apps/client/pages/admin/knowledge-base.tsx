@@ -34,15 +34,13 @@ function slugify(value: string) {
     .replace(/(^-|-$)+/g, "");
 }
 
-export async function getServerSideProps() {
-  return {
-    props: {
-      kbBaseUrl: process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL || process.env.KNOWLEDGE_BASE_URL || "",
-    },
-  };
-}
-
-export default function KnowledgeBaseAdmin({ kbBaseUrl }: { kbBaseUrl?: string }) {
+export default function KnowledgeBaseAdmin({
+  kbBaseUrl = process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL ||
+    process.env.KNOWLEDGE_BASE_URL ||
+    "",
+}: {
+  kbBaseUrl?: string;
+}) {
   const router = useRouter();
   const { data, refetch } = useQuery({
     queryKey: ["kb-admin"],

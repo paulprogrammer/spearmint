@@ -10,14 +10,12 @@ const Editor = dynamic<{ kbBaseUrl?: string }>(
   }
 );
 
-export async function getServerSideProps() {
-  return {
-    props: {
-      kbBaseUrl: process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL || process.env.KNOWLEDGE_BASE_URL || "",
-    },
-  };
-}
-
-export default function KnowledgeBaseArticle({ kbBaseUrl }: { kbBaseUrl?: string }) {
+export default function KnowledgeBaseArticle({
+  kbBaseUrl = process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL ||
+    process.env.KNOWLEDGE_BASE_URL ||
+    "",
+}: {
+  kbBaseUrl?: string;
+}) {
   return <Editor kbBaseUrl={kbBaseUrl} />;
 }

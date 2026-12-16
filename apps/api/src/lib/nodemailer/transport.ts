@@ -1,7 +1,6 @@
 import { prisma } from "../../prisma";
 
 const nodemailer = require("nodemailer");
-const { ConfidentialClientApplication } = require("@azure/identity");
 
 export async function createTransportProvider() {
   const provider = await prisma.email.findFirst({});
@@ -27,29 +26,9 @@ export async function createTransportProvider() {
       },
     });
   } else if (provider?.serviceType === "microsoft") {
-    // Microsoft
-    const cca = new ConfidentialClientApplication({
-      auth: {
-        clientId: provider?.clientId,
-        authority: `https://login.microsoftonline.com/${provider?.tenantId}`,
-        clientSecret: provider?.clientSecret,
-      },
-    });
-
-    const result = await cca.acquireTokenByClientCredential({
-      scopes: ["https://graph.microsoft.com/.default"],
-    });
-
-    return nodemailer.createTransport({
-      service: "hotmail",
-      auth: {
-        type: "OAuth2",
-        user: provider?.user,
-        clientId: provider?.clientId,
-        clientSecret: provider?.clientSecret,
-        accessToken: result.accessToken,
-      },
-    });
+    throw new Error(
+      "Microsoft OAuth2 SMTP provider is not supported in this build."
+    );
   } else if (provider?.serviceType === "other") {
     // Username/password configuration
     return nodemailer.createTransport({

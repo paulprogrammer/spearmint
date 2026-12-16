@@ -1,0 +1,66 @@
+server {
+    listen 3000;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+
+    # Lightweight health endpoint for Kubernetes probes and GCP HealthCheckPolicy
+    location = /healthz {
+        access_log off;
+        add_header Content-Type application/json;
+        return 200 '{"healthy":true}';
+    }
+
+    # Proxy API requests to the separate Pepperminto API service when accessed via Nginx
+    location /api/v1/ {
+        proxy_pass http://${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        client_max_body_size 50m;
+    }
+
+    # Dynamic Next.js routes: try exact static page first (e.g. /new), then fall back to [id].html shell
+    location ~ ^/issue/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/issue/[id].html" "/issue/[id]/index.html" =404;
+    }
+    location ~ ^/portal/issue/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/portal/issue/[id].html" "/portal/issue/[id]/index.html" =404;
+    }
+    location ~ ^/documents/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/documents/[id].html" "/documents/[id]/index.html" =404;
+    }
+    location ~ ^/knowledge-base/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/knowledge-base/[id].html" "/knowledge-base/[id]/index.html" =404;
+    }
+    location ~ ^/queue/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/queue/[id].html" "/queue/[id]/index.html" =404;
+    }
+    location ~ ^/admin/clients/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/admin/clients/[id].html" "/admin/clients/[id]/index.html" =404;
+    }
+    location ~ ^/admin/roles/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/admin/roles/[id].html" "/admin/roles/[id]/index.html" =404;
+    }
+    location ~ ^/admin/smtp/templates/[^/]+/?$ {
+        try_files $uri $uri.html $uri/index.html "/admin/smtp/templates/[id].html" "/admin/smtp/templates/[id]/index.html" =404;
+    }
+
+    # Immutable Next.js hashed assets
+    location /_next/static/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # Default static HTML resolution
+    location / {
+        try_files $uri $uri.html $uri/index.html /404.html;
+    }
+}

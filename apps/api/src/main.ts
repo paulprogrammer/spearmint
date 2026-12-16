@@ -14,11 +14,12 @@ import { checkToken } from "./lib/jwt";
 import { prisma } from "./prisma";
 import { registerRoutes } from "./routes";
 
-// Ensure the directory exists
-const logFilePath = "./logs.log"; // Update this path to a writable location
-
-// Create a writable stream
-const logStream = fs.createWriteStream(logFilePath, { flags: "a" });
+// Log to stdout by default (12-factor / distroless-friendly).
+// Set LOG_FILE_PATH to also write logs to a file when needed.
+const logFilePath = process.env.LOG_FILE_PATH;
+const logStream = logFilePath
+  ? fs.createWriteStream(logFilePath, { flags: "a" })
+  : process.stdout;
 
 // Initialize Fastify with logger
 const server: FastifyInstance = Fastify({
@@ -196,7 +197,7 @@ server.register(async (app) => {
       info: {
         title: "Pepperminto API",
         description: "Pepperminto API documentation",
-        version: "0.2.2",
+        version: "0.2.5",
       },
       servers: [
         {
@@ -227,67 +228,57 @@ server.register(async (app) => {
 
 const start = async () => {
   try {
-    // Run prisma generate and migrate commands before starting the server
-    const cwd = process.cwd();
-    const prismaCwd = process.env.PRISMA_CWD
-      ? path.resolve(process.env.PRISMA_CWD)
-      : cwd.endsWith(`${path.sep}apps${path.sep}api`)
-      ? cwd
-      : path.resolve(cwd, "apps/api");
-    const prismaBin = process.env.PRISMA_CLI_PATH
-      ? path.resolve(process.env.PRISMA_CLI_PATH)
-      : path.join(prismaCwd, "node_modules/.bin/prisma");
-    const prismaCmd = fs.existsSync(prismaBin)
-      ? prismaBin
-      : `node ${path.join(prismaCwd, "node_modules/prisma/build/index.js")}`;
-    const prismaSchema =
-      process.env.PRISMA_SCHEMA_PATH ??
-      path.join(prismaCwd, "src/prisma/schema.prisma");
+    if (process.env.SKIP_STARTUP_MIGRATIONS !== "true") {
+      // Run prisma generate and migrate commands before starting the server
+      const cwd = process.cwd();
+      const prismaCwd = process.env.PRISMA_CWD
+        ? path.resolve(process.env.PRISMA_CWD)
+        : cwd.endsWith(`${path.sep}apps${path.sep}api`)
+        ? cwd
+        : path.resolve(cwd, "apps/api");
+      const prismaBin = process.env.PRISMA_CLI_PATH
+        ? path.resolve(process.env.PRISMA_CLI_PATH)
+        : path.join(prismaCwd, "node_modules/.bin/prisma");
+      const prismaCmd = fs.existsSync(prismaBin)
+        ? prismaBin
+        : `node ${path.join(prismaCwd, "node_modules/prisma/build/index.js")}`;
+      const prismaSchema =
+        process.env.PRISMA_SCHEMA_PATH ??
+        path.join(prismaCwd, "src/prisma/schema.prisma");
 
-    await new Promise<void>((resolve, reject) => {
-      execFile(
-        prismaCmd,
-        ["migrate", "deploy", "--schema", prismaSchema],
-        { cwd: prismaCwd, env: process.env },
-        (err, stdout, stderr) => {
-          if (err) {
-            console.error(err);
-            reject(err);
+      await new Promise<void>((resolve, reject) => {
+        execFile(
+          prismaCmd,
+          ["migrate", "deploy", "--schema", prismaSchema],
+          { cwd: prismaCwd, env: process.env },
+          (err, stdout, stderr) => {
+            if (err) {
+              console.error(err);
+              reject(err);
+              return;
+            }
+            console.log(stdout);
+            console.error(stderr);
+
+            execFile(
+              prismaCmd,
+              ["db", "seed", "--schema", prismaSchema],
+              { cwd: prismaCwd, env: process.env },
+              (err, stdout, stderr) => {
+                if (err) {
+                  console.error(err);
+                  reject(err);
+                  return;
+                }
+                console.log(stdout);
+                console.error(stderr);
+                resolve();
+              }
+            );
           }
-          console.log(stdout);
-          console.error(stderr);
-
-          execFile(
-            prismaCmd,
-            ["generate", "--schema", prismaSchema],
-            { cwd: prismaCwd, env: process.env },
-            (err, stdout, stderr) => {
-              if (err) {
-                console.error(err);
-                reject(err);
-              }
-              console.log(stdout);
-              console.error(stderr);
-            }
-          );
-
-          execFile(
-            prismaCmd,
-            ["db", "seed", "--schema", prismaSchema],
-            { cwd: prismaCwd, env: process.env },
-            (err, stdout, stderr) => {
-              if (err) {
-                console.error(err);
-                reject(err);
-              }
-              console.log(stdout);
-              console.error(stderr);
-              resolve();
-            }
-          );
-        }
-      );
-    });
+        );
+      });
+    }
 
     // connect to database
     await prisma.$connect();

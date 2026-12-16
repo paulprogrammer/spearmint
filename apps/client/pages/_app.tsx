@@ -14,6 +14,8 @@ import { MantineProvider } from "@mantine/core";
 import { Theme } from "@radix-ui/themes";
 import Head from "next/head";
 import { useRouter } from "next/router";
+import I18nProvider from "next-translate/I18nProvider";
+import enPeppermint from "../locales/en/peppermint.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 
@@ -61,20 +63,85 @@ function Auth({ children }: any) {
 
 function MyApp({ Component, pageProps: { session, ...pageProps } }: any) {
   const router = useRouter();
+  const content = (() => {
+    if (router.asPath.slice(0, 5) === "/auth") {
+      return (
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <>
+            <AppHead />
+            <Component {...pageProps} />
+            <Toaster />
+          </>
+        </ThemeProvider>
+      );
+    }
 
-  if (router.asPath.slice(0, 5) === "/auth") {
-    return (
-      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <>
-          <AppHead />
-          <Component {...pageProps} />
-          <Toaster />
-        </>
-      </ThemeProvider>
-    );
-  }
+    if (router.asPath.includes("/settings") && !router.asPath.includes("/portal")) {
+      return (
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <SessionProvider>
+            <Theme appearance="inherit">
+              <QueryClientProvider client={queryClient}>
+                <Auth>
+                  <ShadLayout>
+                    <Settings>
+                      <AppHead />
+                      <Component {...pageProps} />
+                      <Toaster />
+                    </Settings>
+                  </ShadLayout>
+                </Auth>
+              </QueryClientProvider>
+            </Theme>
+          </SessionProvider>
+        </ThemeProvider>
+      );
+    }
 
-  if (router.asPath.includes("/settings") && !router.asPath.includes("/portal")) {
+    if (router.asPath.includes("/portal")) {
+      return (
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <SessionProvider>
+            <Theme appearance="inherit">
+              <QueryClientProvider client={queryClient}>
+                <Auth>
+                  <PortalLayout>
+                    <AppHead />
+                    <Component {...pageProps} />
+                    <Toaster />
+                  </PortalLayout>
+                </Auth>
+              </QueryClientProvider>
+            </Theme>
+          </SessionProvider>
+        </ThemeProvider>
+      );
+    }
+
+    if (router.pathname === "/onboarding") {
+      return (
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <SessionProvider>
+            <AppHead />
+            <Component {...pageProps} />
+            <Toaster />
+          </SessionProvider>
+        </ThemeProvider>
+      );
+    }
+
+    if (router.pathname === "/submit") {
+      return (
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <>
+            <AppHead />
+            <Component {...pageProps} />
+            <Toaster />
+          </>
+        </ThemeProvider>
+      );
+    }
+
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
         <SessionProvider>
@@ -82,11 +149,9 @@ function MyApp({ Component, pageProps: { session, ...pageProps } }: any) {
             <QueryClientProvider client={queryClient}>
               <Auth>
                 <ShadLayout>
-                  <Settings>
-                    <AppHead />
-                    <Component {...pageProps} />
-                    <Toaster />
-                  </Settings>
+                  <AppHead />
+                  <Component {...pageProps} />
+                  <Toaster />
                 </ShadLayout>
               </Auth>
             </QueryClientProvider>
@@ -94,68 +159,12 @@ function MyApp({ Component, pageProps: { session, ...pageProps } }: any) {
         </SessionProvider>
       </ThemeProvider>
     );
-  }
-
-  if (router.asPath.includes("/portal")) {
-    return (
-      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <SessionProvider>
-          <Theme appearance="inherit">
-            <QueryClientProvider client={queryClient}>
-              <Auth>
-                <PortalLayout>
-                  <AppHead />
-                  <Component {...pageProps} />
-                  <Toaster />
-                </PortalLayout>
-              </Auth>
-            </QueryClientProvider>
-          </Theme>
-        </SessionProvider>
-      </ThemeProvider>
-    );
-  }
-
-  if (router.pathname === "/onboarding") {
-    return (
-      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <SessionProvider>
-          <AppHead />
-          <Component {...pageProps} />
-          <Toaster />
-        </SessionProvider>
-      </ThemeProvider>
-    );
-  }
-
-  if (router.pathname === "/submit") {
-    return (
-      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <>
-          <AppHead />
-          <Component {...pageProps} />
-          <Toaster />
-        </>
-      </ThemeProvider>
-    );
-  }
+  })();
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-      <SessionProvider>
-        <Theme appearance="inherit">
-          <QueryClientProvider client={queryClient}>
-            <Auth>
-              <ShadLayout>
-                <AppHead />
-                <Component {...pageProps} />
-                <Toaster />
-              </ShadLayout>
-            </Auth>
-          </QueryClientProvider>
-        </Theme>
-      </SessionProvider>
-    </ThemeProvider>
+    <I18nProvider lang="en" namespaces={{ peppermint: enPeppermint }}>
+      {content}
+    </I18nProvider>
   );
 }
 

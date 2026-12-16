@@ -105,15 +105,13 @@ function getPreview(content: string) {
   return plain.slice(0, 157) + "...";
 }
 
-export async function getServerSideProps() {
-  return {
-    props: {
-      kbBaseUrl: process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL || process.env.KNOWLEDGE_BASE_URL || "",
-    },
-  };
-}
-
-export default function KnowledgeBaseIndex({ kbBaseUrl }: { kbBaseUrl?: string }) {
+export default function KnowledgeBaseIndex({
+  kbBaseUrl = process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL ||
+    process.env.KNOWLEDGE_BASE_URL ||
+    "",
+}: {
+  kbBaseUrl?: string;
+}) {
   const { user } = useUser();
   const [sortBy, setSortBy] = useState("updatedAt");
   const [searchQuery, setSearchQuery] = useState("");
