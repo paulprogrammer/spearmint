@@ -1,5 +1,5 @@
-import useTranslation from "next-translate/useTranslation";
-import { useRouter } from "next/router";
+import useTranslation from "~lib/i18n";
+import { useRouter } from "~lib/router";
 import { useEffect, useMemo, useState } from "react";
 import Loader from "react-spinners/ClipLoader";
 
@@ -29,7 +29,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/shadcn/ui/popover";
 import { getCookie } from "cookies-next";
 import { CheckIcon, Filter, X } from "lucide-react";
 import moment from "moment";
-import Link from "next/link";
+import Link from "~lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
 

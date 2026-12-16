@@ -2,7 +2,7 @@ import { toast } from "@/shadcn/hooks/use-toast";
 import { hasAccess } from "@/shadcn/lib/hasAccess";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 
 export default function Roles() {

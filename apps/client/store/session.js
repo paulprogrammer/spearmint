@@ -1,20 +1,9 @@
 // UserContext.js
 import { deleteCookie, getCookie } from "cookies-next";
-import { useRouter } from "next/router";
-import posthog from "posthog-js";
-import { PostHogProvider } from "posthog-js/react";
+import { useRouter } from "~lib/router";
 import { createContext, useContext, useEffect, useState } from "react";
 
 const UserContext = createContext();
-const posthogKey = process.env.NEXT_PUBLIC_POSTHOG;
-const enablePosthog =
-  posthogKey &&
-  process.env.NEXT_PUBLIC_ENVIRONMENT === "production" &&
-  process.env.NEXT_PUBLIC_TELEMETRY === "1";
-
-if (enablePosthog) {
-  posthog.init(posthogKey);
-}
 
 export const SessionProvider = ({ children }) => {
   const router = useRouter();
@@ -45,7 +34,6 @@ export const SessionProvider = ({ children }) => {
           }
         });
     } catch (error) {
-      // Handle fetch errors if necessary
       console.error("Error fetching user profile:", error);
       router.push("/auth/login");
     } finally {
@@ -54,22 +42,12 @@ export const SessionProvider = ({ children }) => {
   };
 
   useEffect(() => {
-    // Initial load
     fetchUserProfile();
-
-    // Lightweight polling so things like notification counts
-    // (e.g. bell icon) stay up to date even when the user
-    // isn't on a ticket page.
     const interval = setInterval(fetchUserProfile, 5000);
-
     return () => clearInterval(interval);
   }, [router.pathname]);
 
-  return enablePosthog ? (
-    <UserContext.Provider value={{ user, setUser, loading, fetchUserProfile }}>
-      <PostHogProvider client={posthog}>{children}</PostHogProvider>
-    </UserContext.Provider>
-  ) : (
+  return (
     <UserContext.Provider value={{ user, setUser, loading, fetchUserProfile }}>
       {children}
     </UserContext.Provider>

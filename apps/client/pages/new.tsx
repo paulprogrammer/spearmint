@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import useTranslation from "next-translate/useTranslation";
-import { useRouter } from "next/router";
+import useTranslation from "~lib/i18n";
+import { useRouter } from "~lib/router";
 import { useUser } from "../store/session";
 import { getCookie } from "cookies-next";
 import { toast } from "@/shadcn/hooks/use-toast";
@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shadcn/ui/select";
-import dynamic from "next/dynamic";
+import dynamic from "~lib/dynamic";
 
 const Editor = dynamic(() => import("../components/BlockEditor"), { ssr: false });
 

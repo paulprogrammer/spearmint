@@ -1,5 +1,5 @@
+@import "tailwindcss" source("..");
 @config "../tailwind.config.js";
-@import "tailwindcss";
 
 @layer base {
   :root {

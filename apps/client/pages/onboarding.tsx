@@ -1,7 +1,7 @@
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 
 import { getCookie } from "cookies-next";
-import Link from "next/link";
+import Link from "~lib/router";
 import { useUser } from "../store/session";
 
 export default function Home() {

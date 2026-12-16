@@ -1,8 +1,8 @@
 import { toast } from "@/shadcn/hooks/use-toast";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
+import dynamic from "~lib/dynamic";
 
 const RichHtmlEditor = dynamic(() => import("../../../../components/RichHtmlEditor"), { 
   ssr: false,

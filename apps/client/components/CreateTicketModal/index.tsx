@@ -1,8 +1,8 @@
 import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { getCookie } from "cookies-next";
-import useTranslation from "next-translate/useTranslation";
-import { useRouter } from "next/router";
+import useTranslation from "~lib/i18n";
+import { useRouter } from "~lib/router";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useUser } from "../../store/session";
 
@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/shadcn/ui/select";
 import { LoaderCircle, Paperclip } from "lucide-react";
-import dynamic from "next/dynamic";
+import dynamic from "~lib/dynamic";
 
 const Editor = dynamic(() => import("../BlockEditor"), { ssr: false });
 

@@ -9,7 +9,7 @@ import {
 } from "@/shadcn/ui/select";
 import { toast } from "@/shadcn/hooks/use-toast";
 import { Link2 } from "lucide-react";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
-import useTranslation from "next-translate/useTranslation";
+import useTranslation from "~lib/i18n";
 
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 
 import { getCookie } from "cookies-next";
 import moment from "moment";

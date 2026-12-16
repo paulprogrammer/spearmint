@@ -27,7 +27,7 @@ import {
 } from "@/shadcn/ui/table";
 import { ExclamationTriangleIcon } from "@heroicons/react/20/solid";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 
 export default function Notifications() {

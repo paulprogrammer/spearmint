@@ -6,7 +6,7 @@
 // Send Email to Engineers with ticket creation if email notifications are turned on
 
 import { CheckCircleIcon } from "@heroicons/react/20/solid";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useRef, useState } from "react";
 import { useUser } from "../../store/session";
 import { getCookie } from "cookies-next";

@@ -18,8 +18,8 @@ import {
 import { CheckCircleIcon } from "@heroicons/react/20/solid";
 import { getCookie } from "cookies-next";
 import moment from "moment";
-import useTranslation from "next-translate/useTranslation";
-import { useRouter } from "next/router";
+import useTranslation from "~lib/i18n";
+import { useRouter } from "~lib/router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import TicketDetailContent from "../TicketDetailContent";

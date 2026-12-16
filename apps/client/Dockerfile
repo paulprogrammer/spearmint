@@ -1,30 +1,26 @@
-# Multi-stage static Next.js export -> nginx:alpine-slim for Pepperminto Client
-FROM node:22-alpine AS builder
+# Multi-stage Vite SPA build -> nginx:alpine-slim for Pepperminto Client
+# Targets:
+#   deps   : cacheable dependency builder image (rebuild only when package.json / pnpm-lock.yaml change)
+#   runner : minimal nginx:alpine-slim serving prebuilt Vite static assets
+#
+# Inner-loop / CI reuse:
+#   podman build --platform linux/amd64 -f apps/client/Dockerfile --target deps -t <reg>/pepperminto-client-builder:latest .
+#   podman build --platform linux/amd64 -f apps/client/Dockerfile --build-arg BUILDER_IMAGE=<reg>/pepperminto-client-builder:latest -t <reg>/pepperminto-client:<tag> .
+
+ARG BUILDER_IMAGE=deps
+
+FROM node:22-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache libc6-compat && \
-    corepack enable && corepack prepare pnpm@10.26.2 --activate
-COPY pnpm-lock.yaml pnpm-workspace.yaml turbo.json package.json ./
-COPY . .
+    corepack enable && corepack prepare pnpm@10.34.10 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/client/package.json ./apps/client/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm dlx turbo@2.7.2 prune --scope=client --docker
+    pnpm install --filter client... --frozen-lockfile --ignore-scripts
 
-FROM node:22-alpine AS installer
+FROM ${BUILDER_IMAGE} AS build
 WORKDIR /app
-RUN apk add --no-cache libc6-compat && \
-    corepack enable && corepack prepare pnpm@10.26.2 --activate
-COPY .gitignore .gitignore
-COPY --from=builder /app/out/json/ .
-COPY --from=builder /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
-RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --no-frozen-lockfile
-COPY --from=builder /app/out/full/ .
-COPY turbo.json /app/turbo.json
-
-# Static export does not support Next.js API routes; Nginx / Gateway handles /api/v1/*
-RUN rm -rf /app/apps/client/pages/api
-
-ENV NEXT_TELEMETRY_DISABLED=1
-ENV SKIP_TYPECHECK=1
+COPY apps/client ./apps/client
 
 ARG BASE_URL
 ENV BASE_URL=$BASE_URL
@@ -35,16 +31,16 @@ ENV DASHBOARD_URL=$DASHBOARD_URL
 ARG KNOWLEDGE_BASE_URL
 ENV KNOWLEDGE_BASE_URL=$KNOWLEDGE_BASE_URL
 
-RUN pnpm turbo run build --filter=client...
+RUN pnpm --filter client build
 
 #
-# Runtime: minimal nginx:alpine-slim serving prebuilt static assets
+# Runtime: minimal nginx:alpine-slim serving prebuilt Vite static assets
 #
 FROM nginx:alpine-slim AS runner
 ENV API_UPSTREAM=pepperminto-api:3001
 ENV NGINX_ENVSUBST_FILTER=API_UPSTREAM
 
 COPY apps/client/nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY --from=installer /app/apps/client/out /usr/share/nginx/html
+COPY --from=build /app/apps/client/dist /usr/share/nginx/html
 
 EXPOSE 3000

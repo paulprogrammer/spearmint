@@ -19,8 +19,8 @@ import {
   UserRound,
   Webhook,
 } from "lucide-react";
-import useTranslation from "next-translate/useTranslation";
-import Link from "next/link";
+import useTranslation from "~lib/i18n";
+import Link from "~lib/router";
 import { Fragment, useState } from "react";
 import { AccountDropdown } from "../components/AccountDropdown";
 import { useUser } from "../store/session";

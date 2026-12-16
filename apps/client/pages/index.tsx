@@ -1,9 +1,9 @@
-import Link from "next/link";
+import Link from "~lib/router";
 import { useEffect, useState } from "react";
 
-import useTranslation from "next-translate/useTranslation";
+import useTranslation from "~lib/i18n";
 
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 
 import { getCookie } from "cookies-next";
 import moment from "moment";
@@ -93,18 +93,17 @@ export default function Home() {
       });
   }
 
-  const locale = router.locale || user?.language || "en";
   const stats = [
-    { name: "Open Issues", stat: openTickets, href: `/${locale}/issues/open` },
+    { name: "Open Issues", stat: openTickets, href: `/issues/open` },
     {
       name: "Completed Issues",
       stat: completedTickets,
-      href: `/${locale}/issues/closed`,
+      href: `/issues/closed`,
     },
     {
       name: "Unassigned Issues",
       stat: unassigned,
-      href: `/${locale}/issues?filter=unassigned`,
+      href: `/issues?filter=unassigned`,
     },
   ];
 

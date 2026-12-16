@@ -20,8 +20,8 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/shadcn/ui/sidebar";
-import useTranslation from "next-translate/useTranslation";
-import { useRouter } from "next/router";
+import useTranslation from "~lib/i18n";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import CreateTicketModal from "../../../components/CreateTicketModal";
 import { useUser } from "../../../store/session";

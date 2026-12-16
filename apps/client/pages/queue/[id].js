@@ -7,9 +7,9 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import Link from "next/link";
+import Link from "~lib/router";
 import Loader from "react-spinners/ClipLoader";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { Input } from "@/shadcn/ui/input";
 import { Button } from "@/shadcn/ui/button";
 import {

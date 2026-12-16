@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import Link from "next/link";
+import Link from "~lib/router";
 import { Input } from "@/shadcn/ui/input";
 
 export default function TicketsMobileList({ tickets }) {

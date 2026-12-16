@@ -1,5 +1,5 @@
 import moment from 'moment';
-import Link from 'next/link';
+import Link from "~lib/router";
 import { useState } from 'react';
 import { KanbanColumn, UISettings } from '../../types/tickets';
 

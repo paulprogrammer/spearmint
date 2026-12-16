@@ -9,9 +9,9 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { Button } from "@radix-ui/themes";
-import useTranslation from "next-translate/useTranslation";
-import Link from "next/link";
-import { useRouter } from "next/router";
+import useTranslation from "~lib/i18n";
+import Link from "~lib/router";
+import { useRouter } from "~lib/router";
 import { Fragment, useEffect, useState } from "react";
 
 import { AccountDropdown } from "../components/AccountDropdown";

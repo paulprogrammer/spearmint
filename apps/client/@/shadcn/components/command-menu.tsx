@@ -17,7 +17,7 @@ import {
     UserPlus2,
 } from "lucide-react";
 import moment from "moment";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 
 import {
     CommandDialog,

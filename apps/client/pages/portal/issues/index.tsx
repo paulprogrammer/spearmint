@@ -1,12 +1,12 @@
-import useTranslation from "next-translate/useTranslation";
+import useTranslation from "~lib/i18n";
 import Loader from "react-spinners/ClipLoader";
 
 import { getCookie } from "cookies-next";
 import moment from "moment";
-import Link from "next/link";
+import Link from "~lib/router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useUser } from "../../../store/session";
 
 async function getUserTickets(token: any) {

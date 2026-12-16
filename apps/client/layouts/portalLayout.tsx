@@ -1,5 +1,5 @@
-import Link from "next/link";
-import { useRouter } from "next/router";
+import Link from "~lib/router";
+import { useRouter } from "~lib/router";
 
 import { AccountDropdown } from "../components/AccountDropdown";
 import { useUser } from "../store/session";

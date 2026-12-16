@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shadcn/ui/select";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useState } from "react";
 
 export default function Login({}) {

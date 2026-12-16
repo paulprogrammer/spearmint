@@ -14,7 +14,7 @@ import MarkdownRenderer from "../MarkdownRenderer";
 import { getCookie } from "cookies-next";
 import { Ellipsis, Link2 } from "lucide-react";
 import moment from "moment";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import { useDebounce } from "use-debounce";
 import { useUser } from "../../store/session";

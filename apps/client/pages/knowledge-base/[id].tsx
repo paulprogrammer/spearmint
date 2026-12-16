@@ -1,4 +1,4 @@
-import dynamic from "next/dynamic";
+import dynamic from "~lib/dynamic";
 
 import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";

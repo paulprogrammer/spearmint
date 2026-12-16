@@ -1,7 +1,7 @@
 import { Combobox, Dialog, Transition } from "@headlessui/react";
 import { Fragment, useEffect, useState } from "react";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import {
   DocumentPlusIcon,
   FolderIcon,

@@ -1,5 +1,5 @@
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useState } from "react";
 import {
   Card,

@@ -1,6 +1,6 @@
 import { getCookie } from "cookies-next";
 import { useMemo, useState } from "react";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/shadcn/ui/button";
 import { Checkbox } from "@/shadcn/ui/checkbox";

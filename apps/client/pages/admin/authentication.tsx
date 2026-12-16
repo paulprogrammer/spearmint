@@ -30,7 +30,7 @@ import {
 } from "@/shadcn/ui/select";
 import { getCookie } from "cookies-next";
 import { BellRing, Check } from "lucide-react";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 
 export default function Authentication() {

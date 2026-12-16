@@ -3,7 +3,7 @@ import { Button } from "@/shadcn/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useState } from "react";
 
 export default function Login({}) {

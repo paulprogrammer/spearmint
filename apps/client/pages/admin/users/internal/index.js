@@ -1,5 +1,5 @@
 import { getCookie } from "cookies-next";
-import Link from "next/link";
+import Link from "~lib/router";
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import {

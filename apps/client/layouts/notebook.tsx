@@ -1,7 +1,7 @@
 import { PlusIcon as PlusIconMini } from "@heroicons/react/20/solid";
 import { getCookie } from "cookies-next";
-import Link from "next/link";
-import { useRouter } from "next/router";
+import Link from "~lib/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Loader from "react-spinners/ClipLoader";

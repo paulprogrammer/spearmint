@@ -1,4 +1,4 @@
-import dynamic from "next/dynamic";
+import dynamic from "~lib/dynamic";
 
 const TicketDetails = dynamic(() => import("../../../components/TicketDetails"), {
   ssr: false,

@@ -2,7 +2,7 @@ import React, { useState, useEffect, Fragment } from "react";
 import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 // import { XIcon } from "@heroicons/react/24/outline";
 import { DocumentDuplicateIcon } from "@heroicons/react/20/solid";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { Button } from "@/shadcn/ui/button";
 import {
   Select,

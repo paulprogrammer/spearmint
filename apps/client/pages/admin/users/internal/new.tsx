@@ -10,7 +10,7 @@ import {
 } from "@/shadcn/ui/select";
 import { Switch } from "@/shadcn/ui/switch";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useState } from "react";
 import { useUser } from "../../../../store/session";
 import { toast } from "@/shadcn/hooks/use-toast";

@@ -3,7 +3,7 @@ import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { Button } from "@/shadcn/ui/button";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { Fragment, useState } from "react";
 
 export default function UpdateUserModal({ user }) {

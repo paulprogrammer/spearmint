@@ -1,7 +1,7 @@
 import { Textarea } from "@/shadcn/ui/textarea";
 import { useEffect, useState } from "react";
 import { getCookie } from "cookies-next";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { toast } from "@/shadcn/hooks/use-toast";
 import { useDebounce } from "use-debounce";
 

@@ -23,7 +23,7 @@ import {
 } from "@heroicons/react/20/solid";
 import { getCookie } from "cookies-next";
 import { LoaderCircle, Paperclip, X } from "lucide-react";
-import { useRouter } from "next/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useRef, useState } from "react";
 
 const type = [

@@ -1,7 +1,7 @@
 
 import { getCookie } from "cookies-next";
 import moment from "moment";
-import Link from "next/link";
+import Link from "~lib/router";
 import { useUser } from "../store/session";
 import { Button } from "@/shadcn/ui/button";
 

@@ -1,29 +1,28 @@
 # Multi-stage Debian 12 -> Distroless build for Pepperminto API
 # Targets:
-#   runner  (default): gcr.io/distroless/nodejs22-debian12:nonroot (pure prod deps, no Prisma CLI/Studio)
+#   deps             : cacheable dependency builder image (rebuild only when package.json / pnpm-lock.yaml change)
 #   migrate          : node:22-bookworm-slim with Prisma CLI for Kubernetes initContainer/Job migrations
+#   runner (default) : gcr.io/distroless/nodejs22-debian12:nonroot (pure prod deps, no Prisma CLI/Studio)
+#
+# Inner-loop / CI reuse:
+#   podman build --platform linux/amd64 -f apps/api/Dockerfile --target deps -t <reg>/pepperminto-api-builder:latest .
+#   podman build --platform linux/amd64 -f apps/api/Dockerfile --build-arg BUILDER_IMAGE=<reg>/pepperminto-api-builder:latest -t <reg>/pepperminto-api:<tag> .
 
-FROM node:22-bookworm-slim AS base
+ARG BUILDER_IMAGE=deps
+
+FROM node:22-bookworm-slim AS deps
+WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && \
     rm -rf /var/lib/apt/lists/* && \
-    corepack enable && corepack prepare pnpm@10.26.2 --activate
-
-FROM base AS builder
-WORKDIR /app
-COPY pnpm-lock.yaml pnpm-workspace.yaml turbo.json package.json ./
-COPY . .
+    corepack enable && corepack prepare pnpm@10.34.10 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json ./apps/api/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm dlx turbo@2.7.2 prune --scope=api --docker
+    pnpm install --filter api... --frozen-lockfile --ignore-scripts
 
-FROM base AS installer
+FROM ${BUILDER_IMAGE} AS build
 WORKDIR /app
-COPY .gitignore .gitignore
-COPY --from=builder /app/out/json/ .
-COPY --from=builder /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
-RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --no-frozen-lockfile --ignore-scripts
-COPY --from=builder /app/out/full/ .
-COPY turbo.json /app/turbo.json
+COPY apps/api ./apps/api
 RUN pnpm --filter api exec prisma generate --schema ./src/prisma/schema.prisma && \
     pnpm --filter api build
 
@@ -60,11 +59,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && \
     rm -rf /var/lib/apt/lists/*
-COPY --from=installer /app/node_modules ./node_modules
-COPY --from=installer /app/apps/api/node_modules ./apps/api/node_modules
-COPY --from=installer /app/apps/api/package.json ./apps/api/package.json
-COPY --from=installer /app/apps/api/prisma.config.ts ./apps/api/prisma.config.ts
-COPY --from=installer /app/apps/api/src/prisma ./apps/api/src/prisma
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=build /app/apps/api/package.json ./apps/api/package.json
+COPY --from=build /app/apps/api/prisma.config.ts ./apps/api/prisma.config.ts
+COPY --from=build /app/apps/api/src/prisma ./apps/api/src/prisma
 WORKDIR /app/apps/api
 CMD ["./node_modules/.bin/prisma", "migrate", "deploy", "--schema", "./src/prisma/schema.prisma"]
 
@@ -76,6 +75,6 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3001
 ENV SKIP_STARTUP_MIGRATIONS=true
-COPY --from=installer /prod/api-slim ./
+COPY --from=build /prod/api-slim ./
 EXPOSE 3001
 CMD ["/app/dist/main.js"]

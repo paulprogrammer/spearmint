@@ -1,5 +1,5 @@
 import { getCookie } from "cookies-next";
-import Link from "next/link";
+import Link from "~lib/router";
 import { useEffect, useState } from "react";
 import {
   Table,

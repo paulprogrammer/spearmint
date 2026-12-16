@@ -4,8 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
 import { setCookie } from "cookies-next";
-import Link from "next/link";
-import { useRouter } from "next/router";
+import Link from "~lib/router";
+import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 
 export default function Login({}) {

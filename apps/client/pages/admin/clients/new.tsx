@@ -4,8 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
 import { getCookie } from "cookies-next";
-import Link from "next/link";
-import { useRouter } from "next/router";
+import Link from "~lib/router";
+import { useRouter } from "~lib/router";
 import { useState } from "react";
 
 function slugify(value: string): string {

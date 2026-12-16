@@ -1,6 +1,6 @@
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/shadcn/ui/context-menu';
 import moment from 'moment';
-import Link from 'next/link';
+import Link from "~lib/router";
 import { Ticket, UISettings } from '../../types/tickets';
 
 interface TicketListProps {

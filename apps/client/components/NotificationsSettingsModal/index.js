@@ -1,7 +1,7 @@
 import React, { useState, useEffect, Fragment, useRef } from "react";
 import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 import { XIcon } from "@heroicons/react/solid";
-import useTranslation from "next-translate/useTranslation";
+import useTranslation from "~lib/i18n";
 import { Button } from "@/shadcn/ui/button";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
