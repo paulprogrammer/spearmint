@@ -1,0 +1,45 @@
+# Cacheable builder image for compiling and linking llmlang /api/v2 services.
+# Build once from the sibling llmlang repository context:
+#   podman build --platform linux/amd64 \
+#     -f /path/to/spearmint/services/Dockerfile.llmlang-builder \
+#     -t llmlang-builder:latest \
+#     /path/to/llmlang
+#
+# Pre-compiles the Rust component workspace (jose, multipart, store_gcs) so
+# inner-loop service builds skip Cargo compilation and link in ~2 seconds.
+
+FROM registry.fedoraproject.org/fedora:44 AS base
+RUN dnf install -y --setopt=install_weak_deps=False \
+      clang \
+      libpq-devel \
+      openssl-devel \
+      mbedtls-devel \
+      libcurl-devel \
+      sqlite-devel \
+      pkgconf-pkg-config \
+      rust \
+      cargo \
+      zlib-ng-compat \
+      libzstd \
+      findutils \
+    && dnf clean all
+
+WORKDIR /opt/llmlang
+COPY llm-clang ./llm-clang
+COPY target/release/llmlang ./target/release/llmlang
+COPY src/runtime ./src/runtime
+COPY lib/Cargo.toml lib/Cargo.lock ./lib/
+COPY lib/llm-rt-sys ./lib/llm-rt-sys
+COPY lib/llm-components ./lib/llm-components
+COPY lib/jose ./lib/jose
+COPY lib/multipart ./lib/multipart
+COPY lib/store_gcs ./lib/store_gcs
+COPY lib/pg ./lib/pg
+COPY lib/spool ./lib/spool
+COPY lib/store ./lib/store
+
+# Pre-warm Cargo release artifacts for all Rust components (jose, multipart, store_gcs)
+RUN cd /opt/llmlang/lib && \
+    cargo build --release --manifest-path /opt/llmlang/lib/Cargo.toml -p llm-components --features "jose,multipart,store_gcs"
+
+ENV PATH="/opt/llmlang/target/release:/opt/llmlang:${PATH}"

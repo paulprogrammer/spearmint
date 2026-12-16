@@ -1,0 +1,442 @@
+// Spearmint Tenancy Domain Service (/api/v2/tenancy)
+// Contract: packages/contracts/v2/domains/tenancy.yaml
+//
+// Implements Client -> BusinessUnit <-> User lifecycle with:
+//   - Google Cloud IAP (x-goog-iap-jwt-assertion) and OIDC Bearer verification via jose
+//   - Staff vs Admin access enforcement against PostgreSQL "User" table
+//   - Atomic Client + initial active BusinessUnit creation in a pg transaction
+//   - Last-active-BusinessUnit invariant guard (409 Conflict) on deactivate/delete
+//   - Tripartite health probes (/livez, /readyz, /healthz, /healthz/shallow, /healthz/deep)
+//   - RFC 9457 application/problem+json error responses
+
+I http reply
+I http body
+I http body_error
+I bytes to_str
+I jose verify_iap
+I jose verify
+I jose claim
+I pg enabled
+I pg begin
+I pg commit
+I db connect
+I db query
+I db exec
+I err code
+I err msg
+
+// Shapes (no identifier may start with reserved single-letter tokens N G S M X L I)
+# DummyParam val
+# EmailParam email
+# KeyParam id
+# TwoIdParam a b
+# BodyParam payload
+# KeyBodyParam id payload
+# JsonRow payload
+# PingRow ok
+# CallerRow uid is_admin is_ext
+# CountRow total
+
+// --- RFC 9457 Problem Details helpers ---
+
+: problem req status title code detail
+    L p1 sc "{\"type\":\"https://spearmint.barefootcoders.com/errors/" $ code
+    L p2 sc "\",\"title\":\"" $ title
+    L p3 sc "\",\"status\":" str $ status
+    L p4 sc ",\"detail\":\"" $ detail
+    L p5 sc "\",\"code\":\"" sc $ code "\"}"
+    L payload sc $ p1 sc $ p2 sc $ p3 sc $ p4 $ p5
+    @4 reply > req $ status "Content-Type: application/problem+json" $ payload
+
+: deny_err req
+    L c @0 code
+    L m @0 msg
+    ? = $ c 409
+        @5 problem > req 409 "Conflict" "conflict" $ m
+        ? = $ c 400
+            @5 problem > req 400 "Bad Request" "bad_request" $ m
+            ? = $ c 401
+                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+                ? = $ c 404
+                    @5 problem > req 404 "Not Found" "not_found" $ m
+                    ? = $ c 503
+                        @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+                        @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+
+// --- Authentication & Authorization (IAP or OIDC Bearer -> Postgres User) ---
+
+: caller_email req
+    L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+    ? gt sl $ iap_hdr 0
+        L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+        ? = $ c1 0
+            0
+            @2 claim $ c1 "email"
+        L auth_hdr hdr $ req "authorization"
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+            ? = $ c2 0
+                0
+                @2 claim $ c2 "email"
+            0
+
+// Returns: 3 = admin, 2 = staff, 1 = forbidden (403), 0 = unauthorized (401)
+: check_access req db
+    L email @1 caller_email $ req
+    ? = $ email 0
+        0
+        L p N EmailParam 1
+        . S $ p email 0 $ email
+        L rows @4 query $ db "SELECT \"id\" AS uid, CASE WHEN \"isAdmin\" THEN 1 ELSE 0 END AS is_admin, CASE WHEN \"external_user\" THEN 1 ELSE 0 END AS is_ext FROM \"User\" WHERE lower(\"email\") = lower(?) LIMIT 1" "CallerRow" $ p
+        ? = $ rows 0
+            1
+            ? = sl $ rows 0
+                1
+                ? = G $ rows is_ext 0 1
+                    1
+                    ? = G $ rows is_admin 0 1
+                        3
+                        2
+
+// --- Tripartite Health & Readiness Probes ---
+
+: h_livez req
+    @4 reply > req 200 "Content-Type: application/json" "{\"status\":\"ok\",\"healthy\":true,\"check\":\"liveness\"}"
+
+: h_shallow req
+    @4 reply > req 200 "Content-Type: application/json" "{\"status\":\"ok\",\"healthy\":true,\"check\":\"shallow\"}"
+
+: h_readyz req
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" "{\"status\":\"error\",\"healthy\":false,\"check\":\"readiness\",\"checks\":{\"database\":{\"status\":\"error\",\"error\":\"connect failed\"}}}"
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE ? = 1" "PingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" "{\"status\":\"error\",\"healthy\":false,\"check\":\"readiness\",\"checks\":{\"database\":{\"status\":\"error\",\"error\":\"query failed\"}}}"
+            @4 reply > req 200 "Content-Type: application/json" "{\"status\":\"ok\",\"healthy\":true,\"check\":\"readiness\",\"checks\":{\"database\":{\"status\":\"ok\"}}}"
+
+: h_deep req
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" "{\"status\":\"error\",\"healthy\":false,\"check\":\"deep\",\"checks\":{\"database\":{\"status\":\"error\",\"error\":\"connect failed\"}}}"
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE ? = 1" "PingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" "{\"status\":\"error\",\"healthy\":false,\"check\":\"deep\",\"checks\":{\"database\":{\"status\":\"error\",\"error\":\"query failed\"}}}"
+            @4 reply > req 200 "Content-Type: application/json" "{\"status\":\"ok\",\"healthy\":true,\"check\":\"deep\",\"checks\":{\"database\":{\"status\":\"ok\"}}}"
+
+// --- Shared SQL JSON projection for ClientDetail ---
+
+: query_client_json db cid
+    L p N KeyParam 1
+    . S $ p id 0 $ cid
+    @4 query $ db "SELECT json_build_object('id', c.\"id\", 'name', c.\"name\", 'email', c.\"email\", 'contactName', c.\"contactName\", 'number', c.\"number\", 'notes', c.\"notes\", 'active', c.\"active\", 'createdAt', to_char(c.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'businessUnits', COALESCE((SELECT json_agg(json_build_object('id', b.\"id\", 'clientId', b.\"clientId\", 'name', b.\"name\", 'slug', b.\"slug\", 'oidcGroup', 'bu:' || b.\"slug\", 'active', b.\"active\", 'memberCount', (SELECT count(*)::int FROM \"UserBusinessUnit\" ubu WHERE ubu.\"businessUnitId\" = b.\"id\"), 'ticketCount', (SELECT count(*)::int FROM \"Ticket\" t WHERE t.\"businessUnitId\" = b.\"id\"), 'createdAt', to_char(b.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY b.\"createdAt\" ASC) FROM \"BusinessUnit\" b WHERE b.\"clientId\" = c.\"id\"), '[]'::json))::text AS payload FROM \"Client\" c WHERE c.\"id\" = ?" "JsonRow" $ p
+
+// --- Clients Handlers ---
+
+: h_list_clients req
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 2
+                @5 problem > req 403 "Forbidden" "forbidden" "Staff access required."
+                L p N DummyParam 1
+                . S $ p val 0 1
+                L rows @4 query $ db "SELECT json_build_object('items', COALESCE((SELECT json_agg(json_build_object('id', c.\"id\", 'name', c.\"name\", 'email', c.\"email\", 'contactName', c.\"contactName\", 'number', c.\"number\", 'notes', c.\"notes\", 'active', c.\"active\", 'createdAt', to_char(c.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'businessUnits', COALESCE((SELECT json_agg(json_build_object('id', b.\"id\", 'clientId', b.\"clientId\", 'name', b.\"name\", 'slug', b.\"slug\", 'oidcGroup', 'bu:' || b.\"slug\", 'active', b.\"active\", 'memberCount', (SELECT count(*)::int FROM \"UserBusinessUnit\" ubu WHERE ubu.\"businessUnitId\" = b.\"id\"), 'ticketCount', (SELECT count(*)::int FROM \"Ticket\" t WHERE t.\"businessUnitId\" = b.\"id\"), 'createdAt', to_char(b.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY b.\"createdAt\" ASC) FROM \"BusinessUnit\" b WHERE b.\"clientId\" = c.\"id\"), '[]'::json)) ORDER BY c.\"name\" ASC) FROM \"Client\" c), '[]'::json), 'pageInfo', json_build_object('hasNextPage', false, 'nextCursor', null, 'totalCount', (SELECT count(*)::int FROM \"Client\")))::text AS payload WHERE ? = 1" "JsonRow" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    @4 reply > req 200 "Content-Type: application/json" G $ rows payload 0
+
+: h_get_client req cid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 2
+                @5 problem > req 403 "Forbidden" "forbidden" "Staff access required."
+                L rows @2 query_client_json $ db $ cid
+                ? = $ rows 0
+                    @1 deny_err > req
+                    ? = sl $ rows 0
+                        @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
+                        @4 reply > req 200 "Content-Type: application/json" G $ rows payload 0
+
+: h_create_client req
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L raw @1 body $ req
+                ? = $ raw 0
+                    @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+                    L bstr @1 to_str $ raw
+                    L tx @1 begin $ db
+                    ? = $ tx 0
+                        @1 deny_err > req
+                        L p N BodyParam 1
+                        . S $ p payload 0 $ bstr
+                        L created @4 query $ tx "WITH j AS (SELECT ?::jsonb AS d), new_c AS (INSERT INTO \"Client\" (\"id\", \"name\", \"email\", \"contactName\", \"number\", \"notes\", \"active\", \"createdAt\", \"updatedAt\") SELECT gen_random_uuid()::text, trim(d->>'name'), NULLIF(trim(d->>'email'), ''), NULLIF(trim(d->>'contactName'), ''), NULLIF(trim(d->>'number'), ''), NULLIF(d->>'notes', ''), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM j WHERE length(trim(COALESCE(d->>'name', ''))) > 0 AND length(trim(COALESCE(d->>'initialBusinessUnitName', ''))) > 0 RETURNING \"id\", \"name\"), new_bu AS (INSERT INTO \"BusinessUnit\" (\"id\", \"clientId\", \"name\", \"slug\", \"active\", \"createdAt\", \"updatedAt\") SELECT gen_random_uuid()::text, nc.\"id\", trim(j.d->>'initialBusinessUnitName'), COALESCE(NULLIF(trim(j.d->>'initialBusinessUnitSlug'), ''), trim(both '-' from regexp_replace(lower(trim(nc.\"name\") || '-' || trim(j.d->>'initialBusinessUnitName')), '[^a-z0-9]+', '-', 'g'))), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM new_c nc, j RETURNING \"clientId\") SELECT client_id AS payload FROM (SELECT \"clientId\" AS client_id FROM new_bu) s" "JsonRow" $ p
+                        ? = $ created 0
+                            @1 deny_err > req
+                            ? = sl $ created 0
+                                @5 problem > req 400 "Bad Request" "missing_required_fields" "Both name and initialBusinessUnitName are required."
+                                L cid G $ created payload 0
+                                L full @2 query_client_json $ tx $ cid
+                                ? = $ full 0
+                                    @1 deny_err > req
+                                    ? @1 commit $ tx
+                                        @4 reply > req 201 "Content-Type: application/json" G $ full payload 0
+                                        @1 deny_err > req
+
+: h_update_client req cid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L raw @1 body $ req
+                ? = $ raw 0
+                    @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+                    L bstr @1 to_str $ raw
+                    L p N KeyBodyParam 1
+                    . S $ p id 0 $ cid
+                    . S $ p payload 0 $ bstr
+                    L n @3 exec $ db "WITH j AS (SELECT ? AS cid, ?::jsonb AS d) UPDATE \"Client\" c SET \"name\" = CASE WHEN j.d ? 'name' THEN trim(j.d->>'name') ELSE c.\"name\" END, \"email\" = CASE WHEN j.d ? 'email' THEN NULLIF(trim(j.d->>'email'), '') ELSE c.\"email\" END, \"contactName\" = CASE WHEN j.d ? 'contactName' THEN NULLIF(trim(j.d->>'contactName'), '') ELSE c.\"contactName\" END, \"number\" = CASE WHEN j.d ? 'number' THEN NULLIF(trim(j.d->>'number'), '') ELSE c.\"number\" END, \"notes\" = CASE WHEN j.d ? 'notes' THEN j.d->>'notes' ELSE c.\"notes\" END, \"active\" = CASE WHEN j.d ? 'active' THEN (j.d->>'active')::boolean ELSE c.\"active\" END, \"updatedAt\" = CURRENT_TIMESTAMP FROM j WHERE c.\"id\" = j.cid" $ p
+                    ? lt $ n 0
+                        @1 deny_err > req
+                        ? = $ n 0
+                            @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
+                            L full @2 query_client_json $ db $ cid
+                            ? = $ full 0
+                                @1 deny_err > req
+                                @4 reply > req 200 "Content-Type: application/json" G $ full payload 0
+
+: h_delete_client req cid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L p N KeyParam 1
+                . S $ p id 0 $ cid
+                L n @3 exec $ db "DELETE FROM \"Client\" WHERE \"id\" = ?" $ p
+                ? lt $ n 0
+                    @1 deny_err > req
+                    ? = $ n 0
+                        @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
+                        @4 reply > req 204 "" ""
+
+// --- Business Units Handlers ---
+
+: query_bu_json db buid
+    L p N KeyParam 1
+    . S $ p id 0 $ buid
+    @4 query $ db "SELECT json_build_object('id', b.\"id\", 'clientId', b.\"clientId\", 'name', b.\"name\", 'slug', b.\"slug\", 'oidcGroup', 'bu:' || b.\"slug\", 'active', b.\"active\", 'memberCount', (SELECT count(*)::int FROM \"UserBusinessUnit\" ubu WHERE ubu.\"businessUnitId\" = b.\"id\"), 'ticketCount', (SELECT count(*)::int FROM \"Ticket\" t WHERE t.\"businessUnitId\" = b.\"id\"), 'members', COALESCE((SELECT json_agg(json_build_object('userId', u.\"id\", 'email', u.\"email\", 'name', u.\"name\", 'source', ubu.\"source\", 'createdAt', to_char(ubu.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY u.\"email\" ASC) FROM \"UserBusinessUnit\" ubu JOIN \"User\" u ON u.\"id\" = ubu.\"userId\" WHERE ubu.\"businessUnitId\" = b.\"id\"), '[]'::json), 'createdAt', to_char(b.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text AS payload FROM \"BusinessUnit\" b WHERE b.\"id\" = ?" "JsonRow" $ p
+
+: h_list_client_bus req cid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 2
+                @5 problem > req 403 "Forbidden" "forbidden" "Staff access required."
+                L p N KeyParam 1
+                . S $ p id 0 $ cid
+                L rows @4 query $ db "SELECT json_build_object('items', COALESCE((SELECT json_agg(json_build_object('id', b.\"id\", 'clientId', b.\"clientId\", 'name', b.\"name\", 'slug', b.\"slug\", 'oidcGroup', 'bu:' || b.\"slug\", 'active', b.\"active\", 'memberCount', (SELECT count(*)::int FROM \"UserBusinessUnit\" ubu WHERE ubu.\"businessUnitId\" = b.\"id\"), 'ticketCount', (SELECT count(*)::int FROM \"Ticket\" t WHERE t.\"businessUnitId\" = b.\"id\"), 'createdAt', to_char(b.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY b.\"createdAt\" ASC) FROM \"BusinessUnit\" b WHERE b.\"clientId\" = c.\"id\"), '[]'::json))::text AS payload FROM \"Client\" c WHERE c.\"id\" = ?" "JsonRow" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    ? = sl $ rows 0
+                        @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
+                        @4 reply > req 200 "Content-Type: application/json" G $ rows payload 0
+
+: h_create_bu req cid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L raw @1 body $ req
+                ? = $ raw 0
+                    @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+                    L bstr @1 to_str $ raw
+                    L p N KeyBodyParam 1
+                    . S $ p id 0 $ cid
+                    . S $ p payload 0 $ bstr
+                    L created @4 query $ db "WITH j AS (SELECT ? AS cid, ?::jsonb AS d) INSERT INTO \"BusinessUnit\" (\"id\", \"clientId\", \"name\", \"slug\", \"active\", \"createdAt\", \"updatedAt\") SELECT gen_random_uuid()::text, c.\"id\", trim(j.d->>'name'), COALESCE(NULLIF(trim(j.d->>'slug'), ''), trim(both '-' from regexp_replace(lower(trim(c.\"name\") || '-' || trim(j.d->>'name')), '[^a-z0-9]+', '-', 'g'))), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM \"Client\" c, j WHERE c.\"id\" = j.cid AND length(trim(COALESCE(j.d->>'name', ''))) > 0 RETURNING \"id\" AS payload" "JsonRow" $ p
+                    ? = $ created 0
+                        @1 deny_err > req
+                        ? = sl $ created 0
+                            @5 problem > req 404 "Not Found" "client_or_name_invalid" "Client not found or Business Unit name missing."
+                            L full @2 query_bu_json $ db G $ created payload 0
+                            ? = $ full 0
+                                @1 deny_err > req
+                                @4 reply > req 201 "Content-Type: application/json" G $ full payload 0
+
+: h_update_bu req buid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L raw @1 body $ req
+                ? = $ raw 0
+                    @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+                    L bstr @1 to_str $ raw
+                    L tx @1 begin $ db
+                    ? = $ tx 0
+                        @1 deny_err > req
+                        L cp N KeyBodyParam 1
+                        . S $ cp id 0 $ buid
+                        . S $ cp payload 0 $ bstr
+                        L guard @4 query $ tx "WITH j AS (SELECT ? AS buid, ?::jsonb AS d) SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM \"BusinessUnit\" WHERE \"id\" = j.buid) THEN 0 WHEN (j.d ? 'active') AND ((j.d->>'active')::boolean = false) AND (SELECT count(*) FROM \"BusinessUnit\" b2 WHERE b2.\"clientId\" = (SELECT \"clientId\" FROM \"BusinessUnit\" WHERE \"id\" = j.buid) AND b2.\"active\" = true AND b2.\"id\" <> j.buid) = 0 THEN 1 ELSE 2 END AS total FROM j" "CountRow" $ cp
+                        ? = $ guard 0
+                            @1 deny_err > req
+                            L status G $ guard total 0
+                            ? = $ status 0
+                                @5 problem > req 404 "Not Found" "business_unit_not_found" "Business Unit not found."
+                                ? = $ status 1
+                                    @5 problem > req 409 "Conflict" "last_active_business_unit" "A Client must have at least one active Business Unit."
+                                    L up N KeyBodyParam 1
+                                    . S $ up id 0 $ buid
+                                    . S $ up payload 0 $ bstr
+                                    L n @3 exec $ tx "WITH j AS (SELECT ? AS buid, ?::jsonb AS d) UPDATE \"BusinessUnit\" b SET \"name\" = CASE WHEN j.d ? 'name' THEN trim(j.d->>'name') ELSE b.\"name\" END, \"slug\" = CASE WHEN j.d ? 'slug' THEN trim(j.d->>'slug') ELSE b.\"slug\" END, \"active\" = CASE WHEN j.d ? 'active' THEN (j.d->>'active')::boolean ELSE b.\"active\" END, \"updatedAt\" = CURRENT_TIMESTAMP FROM j WHERE b.\"id\" = j.buid" $ up
+                                    ? lt $ n 0
+                                        @1 deny_err > req
+                                        L full @2 query_bu_json $ tx $ buid
+                                        ? = $ full 0
+                                            @1 deny_err > req
+                                            ? @1 commit $ tx
+                                                @4 reply > req 200 "Content-Type: application/json" G $ full payload 0
+                                                @1 deny_err > req
+
+: h_delete_bu req buid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L tx @1 begin $ db
+                ? = $ tx 0
+                    @1 deny_err > req
+                    L gp N KeyParam 1
+                    . S $ gp id 0 $ buid
+                    L guard @4 query $ tx "WITH b1 AS (SELECT ? AS id) SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM \"BusinessUnit\" WHERE \"id\" = b1.id) THEN 0 WHEN (SELECT count(*) FROM \"BusinessUnit\" b2 WHERE b2.\"clientId\" = (SELECT \"clientId\" FROM \"BusinessUnit\" WHERE \"id\" = b1.id) AND b2.\"active\" = true AND b2.\"id\" <> b1.id) = 0 THEN 1 ELSE 2 END AS total FROM b1" "CountRow" $ gp
+                    ? = $ guard 0
+                        @1 deny_err > req
+                        L status G $ guard total 0
+                        ? = $ status 0
+                            @5 problem > req 404 "Not Found" "business_unit_not_found" "Business Unit not found."
+                            ? = $ status 1
+                                @5 problem > req 409 "Conflict" "last_active_business_unit" "Cannot delete the last active Business Unit on a Client."
+                                L dp N KeyParam 1
+                                . S $ dp id 0 $ buid
+                                L n @3 exec $ tx "DELETE FROM \"BusinessUnit\" WHERE \"id\" = ?" $ dp
+                                ? lt $ n 0
+                                    @1 deny_err > req
+                                    ? @1 commit $ tx
+                                        @4 reply > req 204 "" ""
+                                        @1 deny_err > req
+
+// --- Business Unit Memberships Handlers ---
+
+: h_add_member req buid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L raw @1 body $ req
+                ? = $ raw 0
+                    @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+                    L bstr @1 to_str $ raw
+                    L tx @1 begin $ db
+                    ? = $ tx 0
+                        @1 deny_err > req
+                        L p N KeyBodyParam 1
+                        . S $ p id 0 $ buid
+                        . S $ p payload 0 $ bstr
+                        L res @4 query $ tx "WITH j AS (SELECT ? AS buid, ?::jsonb AS d), bu_ok AS (SELECT \"id\" FROM \"BusinessUnit\" WHERE \"id\" = (SELECT buid FROM j)), pre_u AS (INSERT INTO \"User\" (\"id\", \"email\", \"name\", \"isAdmin\", \"external_user\", \"firstLogin\", \"createdAt\", \"updatedAt\") SELECT gen_random_uuid()::text, lower(trim(j.d->>'email')), COALESCE(NULLIF(trim(j.d->>'name'), ''), split_part(lower(trim(j.d->>'email')), '@', 1)), false, true, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM j, bu_ok WHERE NULLIF(trim(j.d->>'userId'), '') IS NULL AND length(trim(COALESCE(j.d->>'email', ''))) > 0 ON CONFLICT (\"email\") DO NOTHING RETURNING \"id\"), target_u AS (SELECT u.\"id\", u.\"email\", u.\"name\" FROM \"User\" u, j, bu_ok WHERE u.\"id\" = NULLIF(trim(j.d->>'userId'), '') OR lower(u.\"email\") = lower(NULLIF(trim(j.d->>'email'), '')) LIMIT 1), ins AS (INSERT INTO \"UserBusinessUnit\" (\"userId\", \"businessUnitId\", \"source\", \"createdAt\") SELECT tu.\"id\", bo.\"id\", 'manual', CURRENT_TIMESTAMP FROM target_u tu, bu_ok bo ON CONFLICT (\"userId\", \"businessUnitId\") DO UPDATE SET \"source\" = 'manual' RETURNING \"userId\", \"source\", \"createdAt\") SELECT json_build_object('userId', tu.\"id\", 'email', tu.\"email\", 'name', tu.\"name\", 'source', ins.\"source\", 'createdAt', to_char(ins.\"createdAt\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text AS payload FROM ins JOIN target_u tu ON tu.\"id\" = ins.\"userId\"" "JsonRow" $ p
+                        ? = $ res 0
+                            @1 deny_err > req
+                            ? = sl $ res 0
+                                @5 problem > req 404 "Not Found" "bu_or_user_not_found" "Business Unit not found or neither userId nor email was provided."
+                                ? @1 commit $ tx
+                                    @4 reply > req 201 "Content-Type: application/json" G $ res payload 0
+                                    @1 deny_err > req
+
+: h_remove_member req buid uid
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L role @2 check_access $ req $ db
+        ? = $ role 0
+            @5 problem > req 401 "Unauthorized" "unauthorized" "Valid IAP or OIDC Bearer token required."
+            ? lt $ role 3
+                @5 problem > req 403 "Forbidden" "forbidden" "Admin access required."
+                L p N TwoIdParam 1
+                . S $ p a 0 $ buid
+                . S $ p b 0 $ uid
+                L n @3 exec $ db "DELETE FROM \"UserBusinessUnit\" WHERE \"businessUnitId\" = ? AND \"userId\" = ?" $ p
+                ? lt $ n 0
+                    @1 deny_err > req
+                    ? = $ n 0
+                        @5 problem > req 404 "Not Found" "membership_not_found" "Business Unit membership not found."
+                        @4 reply > req 204 "" ""
+
+: h_fallback req
+    @5 problem > req 404 "Not Found" "route_not_found" "No matching route in tenancy domain."
+
+: main
+    .
+        rt env "TENANCY_PORT" 16
+            "GET" "/livez" h_livez
+            "GET" "/readyz" h_readyz
+            "GET" "/healthz" h_shallow
+            "GET" "/healthz/shallow" h_shallow
+            "GET" "/healthz/deep" h_deep
+            "GET" "/api/v2/tenancy/clients" h_list_clients
+            "POST" "/api/v2/tenancy/clients" h_create_client
+            "GET" "/api/v2/tenancy/clients/:cid" h_get_client
+            "PATCH" "/api/v2/tenancy/clients/:cid" h_update_client
+            "DELETE" "/api/v2/tenancy/clients/:cid" h_delete_client
+            "GET" "/api/v2/tenancy/clients/:cid/business-units" h_list_client_bus
+            "POST" "/api/v2/tenancy/clients/:cid/business-units" h_create_bu
+            "PATCH" "/api/v2/tenancy/business-units/:buid" h_update_bu
+            "DELETE" "/api/v2/tenancy/business-units/:buid" h_delete_bu
+            "POST" "/api/v2/tenancy/business-units/:buid/members" h_add_member
+            "DELETE" "/api/v2/tenancy/business-units/:buid/members/:uid" h_remove_member
+            h_fallback
+        0
