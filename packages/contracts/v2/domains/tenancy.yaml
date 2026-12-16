@@ -1,0 +1,597 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Tenancy Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    Multi-tenant Client -> BusinessUnit <-> User management. Enforces invariants:
+    every Client must maintain at least one active BusinessUnit, and Authentik OIDC
+    bu:<slug> memberships reconcile cleanly without overwriting manual assignments.
+servers:
+  - url: /api/v2/tenancy
+    description: Spearmint Tenancy Domain base path
+tags:
+  - name: clients
+    description: Client organization lifecycle
+  - name: business-units
+    description: Business Unit lifecycle and Authentik slug mapping
+  - name: memberships
+    description: User-to-BusinessUnit membership administration
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /clients:
+    get:
+      operationId: listClients
+      summary: List clients with their Business Units
+      x-access: staff
+      x-permission: client::read
+      security:
+        - bearerAuth: []
+      tags:
+        - clients
+      parameters:
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated list of clients
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createClient
+      summary: Atomically create a Client and its required initial active Business Unit
+      x-access: admin
+      x-permission: client::create
+      security:
+        - bearerAuth: []
+      tags:
+        - clients
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClientRequest"
+      responses:
+        "201":
+          description: Created client with initial Business Unit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientDetail"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /clients/{clientId}:
+    get:
+      operationId: getClient
+      summary: Retrieve a Client with all Business Units and member counts
+      x-access: staff
+      x-permission: client::read
+      security:
+        - bearerAuth: []
+      tags:
+        - clients
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientDetail"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    patch:
+      operationId: updateClient
+      summary: Update Client metadata or active status
+      x-access: admin
+      x-permission: client::update
+      security:
+        - bearerAuth: []
+      tags:
+        - clients
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateClientRequest"
+      responses:
+        "200":
+          description: Updated client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientDetail"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteClient
+      summary: Delete a Client and cascade-remove its Business Units
+      x-access: admin
+      x-permission: client::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - clients
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "204":
+          description: Client deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /clients/{clientId}/business-units:
+    get:
+      operationId: listClientBusinessUnits
+      summary: List Business Units belonging to a Client
+      x-access: staff
+      x-permission: bu::read
+      security:
+        - bearerAuth: []
+      tags:
+        - business-units
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Business Units for the specified Client
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BusinessUnitDetail"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    post:
+      operationId: createBusinessUnit
+      summary: Create a new Business Unit under a Client
+      x-access: admin
+      x-permission: bu::create
+      security:
+        - bearerAuth: []
+      tags:
+        - business-units
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBusinessUnitRequest"
+      responses:
+        "201":
+          description: Created Business Unit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessUnitDetail"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /business-units/{businessUnitId}:
+    patch:
+      operationId: updateBusinessUnit
+      summary: Update Business Unit name, slug, or active status (blocks deactivating last active BU)
+      x-access: admin
+      x-permission: bu::update
+      security:
+        - bearerAuth: []
+      tags:
+        - business-units
+      parameters:
+        - $ref: "#/components/parameters/BusinessUnitIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBusinessUnitRequest"
+      responses:
+        "200":
+          description: Updated Business Unit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessUnitDetail"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+    delete:
+      operationId: deleteBusinessUnit
+      summary: Delete a Business Unit (returns 409 if it is the last active BU on its Client)
+      x-access: admin
+      x-permission: bu::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - business-units
+      parameters:
+        - $ref: "#/components/parameters/BusinessUnitIdParam"
+      responses:
+        "204":
+          description: Business Unit deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /business-units/{businessUnitId}/members:
+    post:
+      operationId: addBusinessUnitMember
+      summary: Add an existing user or pre-stage an external email into a Business Unit (source=manual)
+      x-access: admin
+      x-permission: bu::manage_members
+      security:
+        - bearerAuth: []
+      tags:
+        - memberships
+      parameters:
+        - $ref: "#/components/parameters/BusinessUnitIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddBusinessUnitMemberRequest"
+      responses:
+        "201":
+          description: Membership added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BusinessUnitMember"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /business-units/{businessUnitId}/members/{userId}:
+    delete:
+      operationId: removeBusinessUnitMember
+      summary: Remove a user's membership from a Business Unit
+      x-access: admin
+      x-permission: bu::manage_members
+      security:
+        - bearerAuth: []
+      tags:
+        - memberships
+      parameters:
+        - $ref: "#/components/parameters/BusinessUnitIdParam"
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Membership removed
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+
+  parameters:
+    ClientIdParam:
+      name: clientId
+      in: path
+      required: true
+      schema:
+        type: string
+    BusinessUnitIdParam:
+      name: businessUnitId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    BusinessUnitMember:
+      type: object
+      additionalProperties: false
+      required:
+        - userId
+        - email
+        - name
+        - source
+        - createdAt
+      properties:
+        userId:
+          type: string
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        source:
+          type: string
+          enum:
+            - manual
+            - oidc
+        createdAt:
+          type: string
+          format: date-time
+
+    BusinessUnitDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - clientId
+        - name
+        - slug
+        - oidcGroup
+        - active
+        - memberCount
+        - ticketCount
+        - createdAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        oidcGroup:
+          type: string
+          description: Expected Authentik group claim value (bu:<slug>).
+          example: bu:acme-engineering
+        active:
+          type: boolean
+        memberCount:
+          type: integer
+          minimum: 0
+        ticketCount:
+          type: integer
+          minimum: 0
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/BusinessUnitMember"
+        createdAt:
+          type: string
+          format: date-time
+
+    ClientDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - active
+        - businessUnits
+        - createdAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        contactName:
+          type:
+            - string
+            - "null"
+        number:
+          type:
+            - string
+            - "null"
+        notes:
+          type:
+            - string
+            - "null"
+        active:
+          type: boolean
+        businessUnits:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/BusinessUnitDetail"
+        createdAt:
+          type: string
+          format: date-time
+
+    ClientListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - pageInfo
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClientDetail"
+        pageInfo:
+          $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
+
+    CreateClientRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - initialBusinessUnitName
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        initialBusinessUnitName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        initialBusinessUnitSlug:
+          type: string
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        email:
+          type: string
+          format: email
+        contactName:
+          type: string
+          maxLength: 120
+        number:
+          type: string
+          maxLength: 40
+        notes:
+          type: string
+          maxLength: 2000
+
+    UpdateClientRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        contactName:
+          type:
+            - string
+            - "null"
+        number:
+          type:
+            - string
+            - "null"
+        notes:
+          type:
+            - string
+            - "null"
+        active:
+          type: boolean
+
+    CreateBusinessUnitRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        slug:
+          type: string
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
+    UpdateBusinessUnitRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        slug:
+          type: string
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        active:
+          type: boolean
+
+    AddBusinessUnitMemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        userId:
+          type: string
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          maxLength: 120
+      description: Provide either userId for an existing user, or email (with optional name) to pre-stage an external user.

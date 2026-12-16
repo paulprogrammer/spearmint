@@ -1,0 +1,23 @@
+# Shared security schemes and declarative authorization extension contract for /api/v2.
+#
+# Every operation MUST declare `x-access`:
+#   - public : unauthenticated access allowed (auth discovery, OIDC/IAP callbacks, health probes, public KB)
+#   - portal : authenticated external or internal user; external callers MUST hold >= 1 active Business Unit
+#   - staff  : authenticated internal staff only (external_user === false)
+#   - admin  : authenticated internal administrator only (external_user === false && isAdmin === true)
+#
+# Operations MAY also declare `x-permission` (e.g. `ticket::update`, `bu::manage`, `role::create`).
+# Middleware enforces default-deny: any route lacking `x-access` defaults to `staff`.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Spearmint session JWT issued after Google Cloud IAP or Authentik OIDC verification.
+    iapAssertion:
+      type: apiKey
+      in: header
+      name: x-goog-iap-jwt-assertion
+      description: Google Cloud Identity-Aware Proxy signed ES256 JWT assertion.

@@ -1,0 +1,196 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Storage Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    BU-scoped ticket attachment uploads, downloads, deletions, and short-lived
+    signed URL issuance (abstracting local storage and Google Cloud Storage).
+servers:
+  - url: /api/v2/storage
+    description: Spearmint Storage Domain base path
+tags:
+  - name: ticket-attachments
+    description: Ticket attachment upload, listing, download, and deletion
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /tickets/{ticketId}/files:
+    get:
+      operationId: listTicketFiles
+      summary: List attachments on a ticket (enforces BU scope for external users)
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - ticket-attachments
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      responses:
+        "200":
+          description: List of ticket attachment metadata records
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StoredFile"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    post:
+      operationId: uploadTicketFile
+      summary: Upload a single attachment to a ticket (enforces BU scope for external users)
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - ticket-attachments
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: Uploaded file metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredFile"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /files/{fileId}/download:
+    get:
+      operationId: downloadFile
+      summary: Stream an attachment binary or redirect to a short-lived signed GCS URL
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - ticket-attachments
+      parameters:
+        - $ref: "#/components/parameters/FileIdParam"
+      responses:
+        "200":
+          description: Binary attachment stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "302":
+          description: Redirect to short-lived signed object storage URL
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /files/{fileId}:
+    delete:
+      operationId: deleteFile
+      summary: Delete a stored ticket attachment
+      x-access: staff
+      x-permission: storage::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - ticket-attachments
+      parameters:
+        - $ref: "#/components/parameters/FileIdParam"
+      responses:
+        "204":
+          description: Attachment deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+
+  parameters:
+    TicketIdParam:
+      name: ticketId
+      in: path
+      required: true
+      schema:
+        type: string
+    FileIdParam:
+      name: fileId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    StoredFile:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - ticketId
+        - filename
+        - mime
+        - size
+        - uploadedById
+        - createdAt
+      properties:
+        id:
+          type: string
+        ticketId:
+          type: string
+        filename:
+          type: string
+        mime:
+          type: string
+        size:
+          type: integer
+          minimum: 0
+        uploadedById:
+          type: string
+        createdAt:
+          type: string
+          format: date-time

@@ -1,0 +1,385 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Knowledge Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    Public and internal Knowledge Base articles, branding configuration, and
+    staff notebooks.
+servers:
+  - url: /api/v2/knowledge
+    description: Spearmint Knowledge Domain base path
+tags:
+  - name: public-kb
+    description: Unauthenticated public knowledge base endpoints
+  - name: articles
+    description: Staff knowledge base article authoring
+  - name: notebooks
+    description: Personal and internal staff notes
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /public/articles:
+    get:
+      operationId: listPublicArticles
+      summary: List published public knowledge base articles
+      x-access: public
+      tags:
+        - public-kb
+      parameters:
+        - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated public articles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArticleListResponse"
+
+  /public/articles/{slug}:
+    get:
+      operationId: getPublicArticleBySlug
+      summary: Retrieve a published knowledge base article by slug
+      x-access: public
+      tags:
+        - public-kb
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Published article
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Article"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /articles:
+    get:
+      operationId: listStaffArticles
+      summary: List all knowledge base articles (including drafts)
+      x-access: staff
+      x-permission: kb::read
+      security:
+        - bearerAuth: []
+      tags:
+        - articles
+      parameters:
+        - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated articles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArticleListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createArticle
+      summary: Create a new knowledge base article
+      x-access: staff
+      x-permission: kb::create
+      security:
+        - bearerAuth: []
+      tags:
+        - articles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateArticleRequest"
+      responses:
+        "201":
+          description: Created article
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Article"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /articles/{articleId}:
+    patch:
+      operationId: updateArticle
+      summary: Update an existing knowledge base article
+      x-access: staff
+      x-permission: kb::update
+      security:
+        - bearerAuth: []
+      tags:
+        - articles
+      parameters:
+        - $ref: "#/components/parameters/ArticleIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateArticleRequest"
+      responses:
+        "200":
+          description: Updated article
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Article"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteArticle
+      summary: Delete a knowledge base article
+      x-access: admin
+      x-permission: kb::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - articles
+      parameters:
+        - $ref: "#/components/parameters/ArticleIdParam"
+      responses:
+        "204":
+          description: Article deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /notebooks:
+    get:
+      operationId: listNotebooks
+      summary: List caller's staff notebooks
+      x-access: staff
+      security:
+        - bearerAuth: []
+      tags:
+        - notebooks
+      responses:
+        "200":
+          description: List of notebooks
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Notebook"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createNotebook
+      summary: Create a new staff notebook
+      x-access: staff
+      security:
+        - bearerAuth: []
+      tags:
+        - notebooks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNotebookRequest"
+      responses:
+        "201":
+          description: Created notebook
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Notebook"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+
+  parameters:
+    ArticleIdParam:
+      name: articleId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    Article:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - slug
+        - body
+        - published
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        slug:
+          type: string
+        body:
+          type: string
+        published:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ArticleListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - pageInfo
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Article"
+        pageInfo:
+          $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
+
+    CreateArticleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - body
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        slug:
+          type: string
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        body:
+          type: string
+        published:
+          type: boolean
+          default: false
+        tags:
+          type: array
+          items:
+            type: string
+
+    UpdateArticleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        slug:
+          type: string
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        body:
+          type: string
+        published:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+
+    Notebook:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - note
+        - favourited
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        note:
+          type: string
+        favourited:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateNotebookRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - note
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        note:
+          type: string
+        favourited:
+          type: boolean
+          default: false

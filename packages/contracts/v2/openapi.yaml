@@ -1,0 +1,146 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Platform API (v2)
+  version: 2.0.0-alpha.1
+  description: >
+    Aggregated OpenAPI 3.1.0 specification for the Spearmint /api/v2 microservice domain suite:
+    identity, tenancy, tickets, storage, knowledge, and integrations.
+servers:
+  - url: https://tickets.barefootcoders.com
+    description: Production gateway
+  - url: http://localhost:3001
+    description: Local development gateway
+
+tags:
+  - name: identity
+    description: Authentication (IAP/OIDC), sessions, users, and RBAC roles
+  - name: tenancy
+    description: Clients, Business Units, and UserBusinessUnit memberships
+  - name: tickets
+    description: Staff and BU-scoped portal tickets, comments, and time tracking
+  - name: storage
+    description: BU-scoped ticket attachment uploads, downloads, and signed URLs
+  - name: knowledge
+    description: Public/staff Knowledge Base articles and notebooks
+  - name: integrations
+    description: Pluggable email ingestion, outbound webhooks, and notifications
+  - name: health
+    description: Tripartite service health and readiness probes
+
+x-domains:
+  identity:
+    basePath: /api/v2/identity
+    spec: ./domains/identity.yaml
+  tenancy:
+    basePath: /api/v2/tenancy
+    spec: ./domains/tenancy.yaml
+  tickets:
+    basePath: /api/v2/tickets
+    spec: ./domains/tickets.yaml
+  storage:
+    basePath: /api/v2/storage
+    spec: ./domains/storage.yaml
+  knowledge:
+    basePath: /api/v2/knowledge
+    spec: ./domains/knowledge.yaml
+  integrations:
+    basePath: /api/v2/integrations
+    spec: ./domains/integrations.yaml
+
+paths:
+  # Identity domain
+  /api/v2/identity/auth/config:
+    $ref: "./domains/identity.yaml#/paths/~1auth~1config"
+  /api/v2/identity/auth/iap/login:
+    $ref: "./domains/identity.yaml#/paths/~1auth~1iap~1login"
+  /api/v2/identity/auth/oidc/callback:
+    $ref: "./domains/identity.yaml#/paths/~1auth~1oidc~1callback"
+  /api/v2/identity/auth/logout:
+    $ref: "./domains/identity.yaml#/paths/~1auth~1logout"
+  /api/v2/identity/profile:
+    $ref: "./domains/identity.yaml#/paths/~1profile"
+  /api/v2/identity/users:
+    $ref: "./domains/identity.yaml#/paths/~1users"
+  /api/v2/identity/users/{userId}:
+    $ref: "./domains/identity.yaml#/paths/~1users~1{userId}"
+  /api/v2/identity/roles:
+    $ref: "./domains/identity.yaml#/paths/~1roles"
+  /api/v2/identity/roles/{roleId}:
+    $ref: "./domains/identity.yaml#/paths/~1roles~1{roleId}"
+
+  # Tenancy domain
+  /api/v2/tenancy/clients:
+    $ref: "./domains/tenancy.yaml#/paths/~1clients"
+  /api/v2/tenancy/clients/{clientId}:
+    $ref: "./domains/tenancy.yaml#/paths/~1clients~1{clientId}"
+  /api/v2/tenancy/clients/{clientId}/business-units:
+    $ref: "./domains/tenancy.yaml#/paths/~1clients~1{clientId}~1business-units"
+  /api/v2/tenancy/business-units/{businessUnitId}:
+    $ref: "./domains/tenancy.yaml#/paths/~1business-units~1{businessUnitId}"
+  /api/v2/tenancy/business-units/{businessUnitId}/members:
+    $ref: "./domains/tenancy.yaml#/paths/~1business-units~1{businessUnitId}~1members"
+  /api/v2/tenancy/business-units/{businessUnitId}/members/{userId}:
+    $ref: "./domains/tenancy.yaml#/paths/~1business-units~1{businessUnitId}~1members~1{userId}"
+
+  # Tickets domain
+  /api/v2/tickets:
+    $ref: "./domains/tickets.yaml#/paths/~1"
+  /api/v2/tickets/metrics:
+    $ref: "./domains/tickets.yaml#/paths/~1metrics"
+  /api/v2/tickets/by-message/{messageId}:
+    $ref: "./domains/tickets.yaml#/paths/~1by-message~1{messageId}"
+  /api/v2/tickets/{ticketId}:
+    $ref: "./domains/tickets.yaml#/paths/~1{ticketId}"
+  /api/v2/tickets/{ticketId}/business-unit:
+    $ref: "./domains/tickets.yaml#/paths/~1{ticketId}~1business-unit"
+  /api/v2/tickets/{ticketId}/comments:
+    $ref: "./domains/tickets.yaml#/paths/~1{ticketId}~1comments"
+  /api/v2/tickets/{ticketId}/time-entries:
+    $ref: "./domains/tickets.yaml#/paths/~1{ticketId}~1time-entries"
+  /api/v2/tickets/portal:
+    $ref: "./domains/tickets.yaml#/paths/~1portal"
+  /api/v2/tickets/portal/{ticketId}:
+    $ref: "./domains/tickets.yaml#/paths/~1portal~1{ticketId}"
+  /api/v2/tickets/portal/{ticketId}/comments:
+    $ref: "./domains/tickets.yaml#/paths/~1portal~1{ticketId}~1comments"
+
+  # Storage domain
+  /api/v2/storage/tickets/{ticketId}/files:
+    $ref: "./domains/storage.yaml#/paths/~1tickets~1{ticketId}~1files"
+  /api/v2/storage/files/{fileId}/download:
+    $ref: "./domains/storage.yaml#/paths/~1files~1{fileId}~1download"
+  /api/v2/storage/files/{fileId}:
+    $ref: "./domains/storage.yaml#/paths/~1files~1{fileId}"
+
+  # Knowledge domain
+  /api/v2/knowledge/public/articles:
+    $ref: "./domains/knowledge.yaml#/paths/~1public~1articles"
+  /api/v2/knowledge/public/articles/{slug}:
+    $ref: "./domains/knowledge.yaml#/paths/~1public~1articles~1{slug}"
+  /api/v2/knowledge/articles:
+    $ref: "./domains/knowledge.yaml#/paths/~1articles"
+  /api/v2/knowledge/articles/{articleId}:
+    $ref: "./domains/knowledge.yaml#/paths/~1articles~1{articleId}"
+  /api/v2/knowledge/notebooks:
+    $ref: "./domains/knowledge.yaml#/paths/~1notebooks"
+
+  # Integrations domain
+  /api/v2/integrations/email-sources:
+    $ref: "./domains/integrations.yaml#/paths/~1email-sources"
+  /api/v2/integrations/email-sources/{sourceId}/poll:
+    $ref: "./domains/integrations.yaml#/paths/~1email-sources~1{sourceId}~1poll"
+  /api/v2/integrations/webhooks:
+    $ref: "./domains/integrations.yaml#/paths/~1webhooks"
+  /api/v2/integrations/webhooks/{webhookId}:
+    $ref: "./domains/integrations.yaml#/paths/~1webhooks~1{webhookId}"
+  /api/v2/integrations/notifications:
+    $ref: "./domains/integrations.yaml#/paths/~1notifications"
+  /api/v2/integrations/notifications/{notificationId}/read:
+    $ref: "./domains/integrations.yaml#/paths/~1notifications~1{notificationId}~1read"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "./common/security.yaml#/components/securitySchemes/bearerAuth"
+    iapAssertion:
+      $ref: "./common/security.yaml#/components/securitySchemes/iapAssertion"

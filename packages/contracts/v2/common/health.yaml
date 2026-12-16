@@ -1,0 +1,125 @@
+components:
+  schemas:
+    HealthCheckDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - latencyMs
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - error
+        latencyMs:
+          type: integer
+          minimum: 0
+        error:
+          type: string
+
+    HealthReport:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - healthy
+        - check
+        - uptimeSeconds
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+            - error
+        healthy:
+          type: boolean
+        check:
+          type: string
+          enum:
+            - liveness
+            - readiness
+            - shallow
+            - deep
+        uptimeSeconds:
+          type: integer
+          minimum: 0
+        timestamp:
+          type: string
+          format: date-time
+        checks:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/HealthCheckDetail"
+
+  paths:
+    LivenessProbe:
+      get:
+        operationId: getLiveness
+        summary: Process liveness probe
+        x-access: public
+        tags:
+          - health
+        responses:
+          "200":
+            description: Process is alive
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/HealthReport"
+    ReadinessProbe:
+      get:
+        operationId: getReadiness
+        summary: Dependency readiness probe (database and storage)
+        x-access: public
+        tags:
+          - health
+        responses:
+          "200":
+            description: Service is ready to receive traffic
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/HealthReport"
+          "503":
+            description: Critical dependency failed readiness check
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/HealthReport"
+    ShallowHealthProbe:
+      get:
+        operationId: getShallowHealth
+        summary: Shallow process health check
+        x-access: public
+        tags:
+          - health
+        responses:
+          "200":
+            description: Process is healthy
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/HealthReport"
+    DeepHealthProbe:
+      get:
+        operationId: getDeepHealth
+        summary: Deep dependency and configuration health check
+        x-access: public
+        tags:
+          - health
+        responses:
+          "200":
+            description: All dependencies and auth configuration are healthy
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/HealthReport"
+          "503":
+            description: One or more deep checks failed
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/HealthReport"

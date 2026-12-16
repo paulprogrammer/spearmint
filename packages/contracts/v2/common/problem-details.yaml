@@ -1,0 +1,94 @@
+components:
+  schemas:
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      description: RFC 9457 Problem Details error envelope used by all /api/v2 domains.
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          example: https://spearmint.barefootcoders.com/errors/forbidden
+        title:
+          type: string
+          example: Forbidden
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          example: 403
+        detail:
+          type: string
+          example: Access denied. Your account is not assigned to an active business unit.
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          example: no_business_unit
+        instance:
+          type: string
+          format: uri-reference
+          example: /api/v2/identity/auth/oidc/callback
+        errors:
+          type: array
+          description: Optional field-level validation errors.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - field
+              - message
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+  responses:
+    BadRequest:
+      description: Malformed request or schema validation failure
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing, expired, or invalid authentication credentials
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Forbidden:
+      description: Authenticated caller lacks required access tier, permission, or Business Unit scope
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Requested resource does not exist or is outside caller scope
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Operation violates a domain invariant (e.g., duplicate slug or removing last active Business Unit)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    UnprocessableEntity:
+      description: Request syntax is valid but semantic validation failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    ServiceUnavailable:
+      description: Critical runtime dependency (database or storage) is unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"

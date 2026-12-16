@@ -1,0 +1,656 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Identity Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    Authentication (Google Cloud IAP SSO, Authentik OIDC PKCE), session lifecycle,
+    user profiles, and role-based access control.
+servers:
+  - url: /api/v2/identity
+    description: Spearmint Identity Domain base path
+tags:
+  - name: auth
+    description: Authentication discovery, IAP SSO, and OIDC PKCE callbacks
+  - name: profile
+    description: Authenticated caller profile and active sessions
+  - name: users
+    description: Staff and external user directory administration
+  - name: roles
+    description: Role and granular permission management
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /auth/config:
+    get:
+      operationId: getAuthConfig
+      summary: Discover enabled authentication providers (IAP, OIDC, local login)
+      x-access: public
+      tags:
+        - auth
+      responses:
+        "200":
+          description: Active authentication provider configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthDiscoveryResponse"
+
+  /auth/iap/login:
+    get:
+      operationId: loginWithIap
+      summary: Exchange verified Google Cloud IAP assertion for a Spearmint staff session
+      description: >
+        Protected at the GKE Gateway by GCPBackendPolicy (IAP). Verifies ES256 IAP JWT,
+        checks allowed staff domain, provisions staff admin on demand, and sets session cookie.
+      x-access: public
+      security:
+        - iapAssertion: []
+      tags:
+        - auth
+      responses:
+        "302":
+          description: Redirects to dashboard with session cookie set
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /auth/oidc/callback:
+    post:
+      operationId: completeOidcCallback
+      summary: Exchange Authentik OIDC authorization code (PKCE) for a Spearmint session
+      description: >
+        Reconciles bu:<slug> OIDC groups against active Business Units. Fail-closed:
+        refuses to create a User row and returns 403 (code: no_business_unit) when an
+        external user has zero active OIDC or manual Business Unit assignments.
+      x-access: public
+      tags:
+        - auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OidcCallbackRequest"
+      responses:
+        "200":
+          description: Session token and authenticated user summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /auth/logout:
+    post:
+      operationId: logoutSession
+      summary: Revoke current session and clear auth cookie
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - auth
+      responses:
+        "204":
+          description: Session revoked
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+
+  /profile:
+    get:
+      operationId: getMyProfile
+      summary: Retrieve current authenticated user profile and active Business Units
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - profile
+      responses:
+        "200":
+          description: Authenticated user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    patch:
+      operationId: updateMyProfile
+      summary: Update caller profile preferences (name, language, out-of-office, notification flags)
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+      responses:
+        "200":
+          description: Updated user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+
+  /users:
+    get:
+      operationId: listUsers
+      summary: List users (staff or external)
+      x-access: staff
+      x-permission: user::read
+      security:
+        - bearerAuth: []
+      tags:
+        - users
+      parameters:
+        - name: external
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated list of users
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /users/{userId}:
+    get:
+      operationId: getUser
+      summary: Retrieve a single user by ID
+      x-access: staff
+      x-permission: user::read
+      security:
+        - bearerAuth: []
+      tags:
+        - users
+      parameters:
+        - $ref: "#/components/parameters/UserIdParam"
+      responses:
+        "200":
+          description: User record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSummary"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    patch:
+      operationId: updateUser
+      summary: Update user role assignments or admin status
+      x-access: admin
+      x-permission: user::update
+      security:
+        - bearerAuth: []
+      tags:
+        - users
+      parameters:
+        - $ref: "#/components/parameters/UserIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUpdateUserRequest"
+      responses:
+        "200":
+          description: Updated user record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSummary"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /roles:
+    get:
+      operationId: listRoles
+      summary: List RBAC roles and permissions
+      x-access: staff
+      x-permission: role::read
+      security:
+        - bearerAuth: []
+      tags:
+        - roles
+      responses:
+        "200":
+          description: List of roles
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Role"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createRole
+      summary: Create a new RBAC role
+      x-access: admin
+      x-permission: role::create
+      security:
+        - bearerAuth: []
+      tags:
+        - roles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRoleRequest"
+      responses:
+        "201":
+          description: Created role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /roles/{roleId}:
+    patch:
+      operationId: updateRole
+      summary: Update an existing RBAC role
+      x-access: admin
+      x-permission: role::update
+      security:
+        - bearerAuth: []
+      tags:
+        - roles
+      parameters:
+        - $ref: "#/components/parameters/RoleIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRoleRequest"
+      responses:
+        "200":
+          description: Updated role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteRole
+      summary: Delete a non-default RBAC role
+      x-access: admin
+      x-permission: role::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - roles
+      parameters:
+        - $ref: "#/components/parameters/RoleIdParam"
+      responses:
+        "204":
+          description: Role deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+    iapAssertion:
+      $ref: "../common/security.yaml#/components/securitySchemes/iapAssertion"
+
+  parameters:
+    UserIdParam:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RoleIdParam:
+      name: roleId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    AuthDiscoveryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - localLoginEnabled
+        - iap
+        - oidc
+      properties:
+        localLoginEnabled:
+          type: boolean
+        iap:
+          type: object
+          additionalProperties: false
+          required:
+            - enabled
+            - loginUrl
+          properties:
+            enabled:
+              type: boolean
+            loginUrl:
+              type: string
+        oidc:
+          type: object
+          additionalProperties: false
+          required:
+            - enabled
+          properties:
+            enabled:
+              type: boolean
+            authorizationUrl:
+              type: string
+              format: uri
+            buttonLabel:
+              type: string
+
+    OidcCallbackRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - state
+      properties:
+        code:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          minLength: 1
+        codeVerifier:
+          type: string
+
+    AuthSessionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+        - expiresAt
+        - user
+      properties:
+        token:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/UserProfile"
+
+    BusinessUnitRef:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - slug
+        - clientId
+        - clientName
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        clientId:
+          type: string
+        clientName:
+          type: string
+
+    UserSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - email
+        - name
+        - isAdmin
+        - isExternal
+        - createdAt
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        isAdmin:
+          type: boolean
+        isExternal:
+          type: boolean
+        language:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    UserProfile:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - email
+        - name
+        - isAdmin
+        - isExternal
+        - language
+        - businessUnits
+        - roles
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        isAdmin:
+          type: boolean
+        isExternal:
+          type: boolean
+        language:
+          type: string
+        businessUnits:
+          type: array
+          items:
+            $ref: "#/components/schemas/BusinessUnitRef"
+        roles:
+          type: array
+          items:
+            type: string
+
+    UpdateProfileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        language:
+          type: string
+          minLength: 2
+          maxLength: 10
+        notifyTicketCreated:
+          type: boolean
+        notifyTicketStatusChanged:
+          type: boolean
+        notifyTicketComments:
+          type: boolean
+        notifyTicketAssigned:
+          type: boolean
+
+    AdminUpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        isAdmin:
+          type: boolean
+        roleIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    UserListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - pageInfo
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserSummary"
+        pageInfo:
+          $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
+
+    Role:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - permissions
+        - isDefault
+        - createdAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type:
+            - string
+            - "null"
+        permissions:
+          type: array
+          items:
+            type: string
+        isDefault:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - permissions
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 300
+        permissions:
+          type: array
+          items:
+            type: string
+        isDefault:
+          type: boolean
+          default: false
+
+    UpdateRoleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type:
+            - string
+            - "null"
+        permissions:
+          type: array
+          items:
+            type: string
+        isDefault:
+          type: boolean

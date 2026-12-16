@@ -1,0 +1,9 @@
+{
+  "name": "@spearmint/contracts",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "description": "OpenAPI 3.1.0 domain contracts for the Spearmint /api/v2 service suite",
+  "scripts": {
+    "validate": "node scripts/validate.mjs"
+  }
+}

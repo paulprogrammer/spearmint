@@ -1,0 +1,415 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Integrations Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    Pluggable inbound email ingestion (IMAP, Gmail API, Microsoft Graph, webhooks),
+    outbound webhooks, SMTP settings, and in-app notifications. Designed for extraction
+    into a standalone async worker / CronJob.
+servers:
+  - url: /api/v2/integrations
+    description: Spearmint Integrations Domain base path
+tags:
+  - name: email-ingestion
+    description: Pluggable inbound mail sources and manual sync triggers
+  - name: webhooks
+    description: Outbound event webhook subscriptions
+  - name: notifications
+    description: Caller in-app notifications
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /email-sources:
+    get:
+      operationId: listEmailSources
+      summary: List configured inbound email ingestion sources
+      x-access: admin
+      x-permission: integration::read
+      security:
+        - bearerAuth: []
+      tags:
+        - email-ingestion
+      responses:
+        "200":
+          description: Configured email ingestion sources
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/EmailSource"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createEmailSource
+      summary: Configure a new inbound email ingestion source (IMAP, Gmail, Graph, or webhook)
+      x-access: admin
+      x-permission: integration::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - email-ingestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEmailSourceRequest"
+      responses:
+        "201":
+          description: Created email source
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailSource"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /email-sources/{sourceId}/poll:
+    post:
+      operationId: triggerEmailSourcePoll
+      summary: Trigger an immediate idempotent poll for an email ingestion source
+      x-access: admin
+      x-permission: integration::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - email-ingestion
+      parameters:
+        - $ref: "#/components/parameters/SourceIdParam"
+      responses:
+        "202":
+          description: Poll accepted and queued
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - accepted
+                  - sourceId
+                properties:
+                  accepted:
+                    type: boolean
+                  sourceId:
+                    type: string
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /webhooks:
+    get:
+      operationId: listWebhooks
+      summary: List outbound webhook subscriptions
+      x-access: admin
+      x-permission: webhook::read
+      security:
+        - bearerAuth: []
+      tags:
+        - webhooks
+      responses:
+        "200":
+          description: Outbound webhooks
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Webhook"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createWebhook
+      summary: Register a new outbound webhook subscription
+      x-access: admin
+      x-permission: webhook::create
+      security:
+        - bearerAuth: []
+      tags:
+        - webhooks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWebhookRequest"
+      responses:
+        "201":
+          description: Created webhook
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /webhooks/{webhookId}:
+    delete:
+      operationId: deleteWebhook
+      summary: Delete an outbound webhook subscription
+      x-access: admin
+      x-permission: webhook::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - webhooks
+      parameters:
+        - name: webhookId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Webhook deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /notifications:
+    get:
+      operationId: listMyNotifications
+      summary: List in-app notifications for the authenticated caller
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - notifications
+      responses:
+        "200":
+          description: Caller notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                  - unreadCount
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Notification"
+                  unreadCount:
+                    type: integer
+                    minimum: 0
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+
+  /notifications/{notificationId}/read:
+    post:
+      operationId: markNotificationRead
+      summary: Mark a single notification as read
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - notifications
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Notification marked read
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+
+  parameters:
+    SourceIdParam:
+      name: sourceId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    EmailProviderType:
+      type: string
+      enum:
+        - imap
+        - gmail_api
+        - ms_graph
+        - inbound_webhook
+
+    EmailSource:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - provider
+        - active
+        - createdAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          $ref: "#/components/schemas/EmailProviderType"
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        active:
+          type: boolean
+        lastPolledAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateEmailSourceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - provider
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        provider:
+          $ref: "#/components/schemas/EmailProviderType"
+        defaultBusinessUnitId:
+          type: string
+        active:
+          type: boolean
+          default: true
+
+    WebhookEventType:
+      type: string
+      enum:
+        - ticket_created
+        - ticket_status_changed
+        - ticket_comment_added
+        - ticket_transferred
+
+    Webhook:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - url
+        - event
+        - active
+        - createdAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        event:
+          $ref: "#/components/schemas/WebhookEventType"
+        active:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateWebhookRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - url
+        - event
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          format: uri
+        event:
+          $ref: "#/components/schemas/WebhookEventType"
+        secret:
+          type: string
+        active:
+          type: boolean
+          default: true
+
+    Notification:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - text
+        - read
+        - createdAt
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        ticketId:
+          type:
+            - string
+            - "null"
+        read:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time

@@ -1,0 +1,869 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Tickets Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    Ticket lifecycle, Business Unit assignment/transfer, comments, time tracking,
+    and strictly segregated staff vs external portal DTOs.
+servers:
+  - url: /api/v2/tickets
+    description: Spearmint Tickets Domain base path
+tags:
+  - name: staff-tickets
+    description: Internal staff ticket management and metrics
+  - name: portal-tickets
+    description: External customer portal ticket views (BU-scoped, public comments only)
+  - name: comments
+    description: Ticket comments (public and internal)
+  - name: time-tracking
+    description: Staff time entries logged against tickets
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /:
+    get:
+      operationId: listStaffTickets
+      summary: List tickets for internal staff with status, priority, BU, and assignee filters
+      x-access: staff
+      x-permission: ticket::read
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, closed, all]
+            default: open
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [low, normal, high]
+        - name: clientId
+          in: query
+          schema:
+            type: string
+        - name: businessUnitId
+          in: query
+          schema:
+            type: string
+        - name: assignedToId
+          in: query
+          schema:
+            type: string
+        - name: unassigned
+          in: query
+          schema:
+            type: boolean
+        - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated staff ticket list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTicketListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createStaffTicket
+      summary: Create a ticket as internal staff (optionally linked to a Business Unit)
+      x-access: staff
+      x-permission: ticket::create
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - $ref: "../common/idempotency.yaml#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStaffTicketRequest"
+      responses:
+        "201":
+          description: Created ticket
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTicket"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /metrics:
+    get:
+      operationId: getTicketMetrics
+      summary: Retrieve aggregate open, closed, and unassigned ticket counts
+      x-access: staff
+      x-permission: ticket::read
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      responses:
+        "200":
+          description: Aggregate ticket counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TicketMetrics"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /by-message/{messageId}:
+    get:
+      operationId: getTicketByExternalMessageId
+      summary: Resolve a ticket by an external email RFC 5322 Message-ID for reply threading
+      x-access: staff
+      x-permission: ticket::read
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          description: URL-encoded RFC 5322 Message-ID from a ticket or prior comment.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      responses:
+        "200":
+          description: Matching ticket for the specified external message ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTicket"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /{ticketId}:
+    get:
+      operationId: getStaffTicket
+      summary: Retrieve full staff view of a ticket (includes internal notes and time entries)
+      x-access: staff
+      x-permission: ticket::read
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      responses:
+        "200":
+          description: Staff ticket detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTicket"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    patch:
+      operationId: updateStaffTicket
+      summary: Update ticket title, detail, priority, status, or assignee
+      x-access: staff
+      x-permission: ticket::update
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateStaffTicketRequest"
+      responses:
+        "200":
+          description: Updated ticket
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTicket"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteStaffTicket
+      summary: Delete a ticket
+      x-access: admin
+      x-permission: ticket::delete
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      responses:
+        "204":
+          description: Ticket deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /{ticketId}/business-unit:
+    put:
+      operationId: transferTicketBusinessUnit
+      summary: Assign or transfer a ticket to a Business Unit (derives clientId atomically)
+      x-access: staff
+      x-permission: ticket::transfer
+      security:
+        - bearerAuth: []
+      tags:
+        - staff-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - businessUnitId
+              properties:
+                businessUnitId:
+                  type:
+                    - string
+                    - "null"
+      responses:
+        "200":
+          description: Updated ticket with resolved Business Unit and Client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTicket"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /{ticketId}/comments:
+    post:
+      operationId: createStaffComment
+      summary: Add a public or internal comment to a ticket as staff
+      x-access: staff
+      x-permission: ticket::comment
+      security:
+        - bearerAuth: []
+      tags:
+        - comments
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+        - $ref: "../common/idempotency.yaml#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStaffCommentRequest"
+      responses:
+        "201":
+          description: Created comment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffComment"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /{ticketId}/time-entries:
+    post:
+      operationId: logTicketTime
+      summary: Log billable/non-billable time against a ticket
+      x-access: staff
+      x-permission: time::create
+      security:
+        - bearerAuth: []
+      tags:
+        - time-tracking
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTimeEntryRequest"
+      responses:
+        "201":
+          description: Created time entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeEntry"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /portal:
+    get:
+      operationId: listPortalTickets
+      summary: List tickets across all active Business Units assigned to the caller
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - portal-tickets
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, closed, all]
+            default: all
+        - name: businessUnitId
+          in: query
+          description: Optional filter restricted to a Business Unit the caller belongs to.
+          schema:
+            type: string
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated BU-scoped portal tickets (strict PortalTicket DTO)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortalTicketListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createPortalTicket
+      summary: Create a ticket in one of the caller's active Business Units
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - portal-tickets
+      parameters:
+        - $ref: "../common/idempotency.yaml#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePortalTicketRequest"
+      responses:
+        "201":
+          description: Created portal ticket
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortalTicket"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /portal/{ticketId}:
+    get:
+      operationId: getPortalTicket
+      summary: Retrieve a BU-scoped ticket with public comments only
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - portal-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      responses:
+        "200":
+          description: Portal ticket detail (never contains internal comments or staff notes)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortalTicket"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /portal/{ticketId}/comments:
+    post:
+      operationId: createPortalComment
+      summary: Add a public comment to any ticket in the caller's active Business Units
+      x-access: portal
+      security:
+        - bearerAuth: []
+      tags:
+        - portal-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+        - $ref: "../common/idempotency.yaml#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePortalCommentRequest"
+      responses:
+        "201":
+          description: Created public comment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortalComment"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+
+  parameters:
+    TicketIdParam:
+      name: ticketId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    TicketPriority:
+      type: string
+      enum:
+        - low
+        - normal
+        - high
+
+    TicketBusinessUnitRef:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - slug
+        - clientId
+        - clientName
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        clientId:
+          type: string
+        clientName:
+          type: string
+
+    PortalComment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - text
+        - authorName
+        - createdAt
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        authorName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    StaffComment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - text
+        - public
+        - authorId
+        - authorName
+        - createdAt
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        public:
+          type: boolean
+        authorId:
+          type: string
+        authorName:
+          type: string
+        externalMessageId:
+          type:
+            - string
+            - "null"
+          description: Optional RFC 5322 Message-ID if ingested from email.
+        inReplyToMessageId:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+
+    PortalTicket:
+      type: object
+      additionalProperties: false
+      description: Strict external-facing ticket projection; internal comments and staff metadata are excluded.
+      required:
+        - id
+        - number
+        - title
+        - detail
+        - priority
+        - isComplete
+        - businessUnit
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        number:
+          type: integer
+        title:
+          type: string
+        detail:
+          type:
+            - string
+            - "null"
+        priority:
+          $ref: "#/components/schemas/TicketPriority"
+        isComplete:
+          type: boolean
+        businessUnit:
+          $ref: "#/components/schemas/TicketBusinessUnitRef"
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/PortalComment"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    StaffTicket:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - number
+        - title
+        - priority
+        - isComplete
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        number:
+          type: integer
+        title:
+          type: string
+        detail:
+          type:
+            - string
+            - "null"
+        priority:
+          $ref: "#/components/schemas/TicketPriority"
+        isComplete:
+          type: boolean
+        requesterName:
+          type:
+            - string
+            - "null"
+        requesterEmail:
+          type:
+            - string
+            - "null"
+        assignedToId:
+          type:
+            - string
+            - "null"
+        assignedToName:
+          type:
+            - string
+            - "null"
+        externalMessageId:
+          type:
+            - string
+            - "null"
+          description: Optional RFC 5322 Message-ID if created from an inbound email.
+        inReplyToMessageId:
+          type:
+            - string
+            - "null"
+        businessUnit:
+          oneOf:
+            - $ref: "#/components/schemas/TicketBusinessUnitRef"
+            - type: "null"
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaffComment"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    StaffTicketListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - pageInfo
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaffTicket"
+        pageInfo:
+          $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
+
+    PortalTicketListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - pageInfo
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PortalTicket"
+        pageInfo:
+          $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
+
+    CreateStaffTicketRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 240
+        detail:
+          type: string
+        priority:
+          $ref: "#/components/schemas/TicketPriority"
+        businessUnitId:
+          type: string
+        assignedToId:
+          type: string
+        requesterEmail:
+          type: string
+          format: email
+        requesterName:
+          type: string
+        externalMessageId:
+          type: string
+          maxLength: 255
+          description: RFC 5322 Message-ID for email-originated ticket tracking and deduplication.
+        inReplyToMessageId:
+          type: string
+          maxLength: 255
+
+    UpdateStaffTicketRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 240
+        detail:
+          type:
+            - string
+            - "null"
+        priority:
+          $ref: "#/components/schemas/TicketPriority"
+        isComplete:
+          type: boolean
+        assignedToId:
+          type:
+            - string
+            - "null"
+
+    CreatePortalTicketRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 240
+        detail:
+          type: string
+        priority:
+          $ref: "#/components/schemas/TicketPriority"
+        businessUnitId:
+          type: string
+          description: Optional when caller belongs to exactly one active BU; required when caller belongs to multiple BUs.
+
+    CreateStaffCommentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          minLength: 1
+        public:
+          type: boolean
+          default: true
+        externalMessageId:
+          type: string
+          maxLength: 255
+          description: RFC 5322 Message-ID if the comment originated from an inbound email reply.
+        inReplyToMessageId:
+          type: string
+          maxLength: 255
+
+    CreatePortalCommentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          minLength: 1
+
+    CreateTimeEntryRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - minutes
+      properties:
+        minutes:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          maxLength: 160
+
+    TimeEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - ticketId
+        - userId
+        - minutes
+        - createdAt
+      properties:
+        id:
+          type: string
+        ticketId:
+          type: string
+        userId:
+          type: string
+        title:
+          type:
+            - string
+            - "null"
+        minutes:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    TicketMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - open
+        - closed
+        - unassigned
+      properties:
+        open:
+          type: integer
+          minimum: 0
+        closed:
+          type: integer
+          minimum: 0
+        unassigned:
+          type: integer
+          minimum: 0
