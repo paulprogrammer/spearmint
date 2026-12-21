@@ -1,0 +1,458 @@
+// Spearmint Storage Domain Service (/api/v2/storage)
+// Contract: packages/contracts/v2/domains/storage.yaml
+//
+// Uses llmlang v0.7.0 features:
+//   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff"), typed ctx_{str,int}, set_guard_deny
+//   - Mandatory static types + reply_bytes for binary downloads
+//   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)
+//   - Row-oriented JSON serialization (jpo/jpa) on typed StoredFile & ProblemDetails shapes (zero json_build_object SQL)
+//   - Streaming multipart uploads (multipart + spool) -> object storage (store + store_gcs, file:// and gs://)
+
+I http reply
+I http reply_bytes
+I http set_ctx_str
+I http set_ctx_int
+I http ctx_str
+I http ctx_int
+I http set_guard_deny
+I jose verify_iap
+I jose verify
+I jose claim
+I multipart parse
+I multipart file
+I multipart filename
+I multipart content_type
+I multipart part_size
+I store open
+I store put_file
+I store get_bytes
+I store delete
+I store signed_url
+I store_gcs enabled
+I pg begin
+I pg commit
+I db connect
+I db query
+I err code
+I err msg
+I err fail
+
+// Typed shapes (no identifier may start with reserved single-letter tokens N G S M X L I)
+# DummyParam val:int
+# EmailParam email:str
+# KeyParam id:str
+# AccessParam tid:str uid:str email:str is_ext:int is_admin:int
+# FileAccessParam fid:str uid:str email:str is_ext:int is_admin:int
+# UploadParam tid:str uid:str fname:str mime:str fsize:int
+# ProblemDetails type:str title:str status:int detail:str code:str
+# CallerRow uid:str is_admin:int is_ext:int
+# AccessRow allowed:int
+# PingRow ok:int
+# PathRow obj_key:str
+# TicketFileDto id:str ticketId:str filename:str mime:str size:int uploadedById:str createdAt:str
+# CreatedFile obj_key:str id:str ticketId:str filename:str mime:str size:int uploadedById:str createdAt:str
+# DownloadRow allowed:int obj_key:str fname:str mime:str
+
+// --- Helpers & RFC 9457 Problem Details ---
+
+: str_eq:int a:str b:str
+    ? = sl $ a sl $ b
+        ? = sf $ a $ b 0
+            1
+            0
+        0
+
+: problem:int req:handle status:int title:str code:str detail:str
+    L pd N ProblemDetails 1
+    . S $ pd type 0 sc "https://spearmint.barefootcoders.com/errors/" $ code
+    . S $ pd title 0 $ title
+    . S $ pd status 0 $ status
+    . S $ pd detail 0 $ detail
+    . S $ pd code 0 $ code
+    @4 reply > req $ status "Content-Type: application/problem+json" jpo $ pd 0
+
+: deny_err:int req:handle
+    L c @0 code
+    L raw_m @0 msg
+    L m ? = sl $ raw_m 0 "Request denied." $ raw_m
+    ? = $ c 409
+        @5 problem > req 409 "Conflict" "conflict" $ m
+        ? = $ c 400
+            @5 problem > req 400 "Bad Request" "bad_request" $ m
+            ? = $ c 401
+                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+                ? = $ c 403
+                    @5 problem > req 403 "Forbidden" "forbidden" $ m
+                    ? = $ c 404
+                        @5 problem > req 404 "Not Found" "not_found" $ m
+                        ? = $ c 413
+                            @5 problem > req 413 "Payload Too Large" "payload_too_large" $ m
+                            ? = $ c 502
+                                @5 problem > req 502 "Bad Gateway" "bad_gateway" $ m
+                                ? = $ c 503
+                                    @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+                                    ? = $ c 504
+                                        @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
+                                        @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+
+// --- Stacked Route Guards (IAP or OIDC Bearer -> Postgres User RBAC) ---
+
+: auth_user:int req:handle
+    L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+    ? gt sl $ iap_hdr 0
+        L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+        ? = $ c1 0
+            0
+            @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
+        L auth_hdr hdr $ req "authorization"
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+            ? = $ c2 0
+                0
+                @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
+            @2 fail 401 "Valid IAP or OIDC Bearer token required."
+
+: require_role:int req:handle wanted:str
+    L email @2 ctx_str $ req "email"
+    ? = $ email 0
+        @2 fail 401 "Authentication required."
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            0
+            L p N EmailParam 1
+            . S $ p email 0 $ email
+            L rows @4 query $ db """
+                SELECT
+                  "id" AS uid,
+                  CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
+                  CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
+                FROM "User"
+                WHERE lower("email") = lower(:email)
+                LIMIT 1
+            """ "CallerRow" $ p
+            ? = $ rows 0
+                0
+                ? = sl $ rows 0
+                    @2 fail 403 "User not provisioned."
+                    L uid sc "" G $ rows uid 0
+                    L is_admin G $ rows is_admin 0
+                    L is_ext G $ rows is_ext 0
+                    . @3 set_ctx_str $ req "user_id" $ uid
+                    . @3 set_ctx_int $ req "is_admin" $ is_admin
+                    . @3 set_ctx_int $ req "is_ext" $ is_ext
+                    ? @2 str_eq $ wanted "portal"
+                        1
+                        ? = $ is_ext 1
+                            @2 fail 403 "Internal staff access required."
+                            ? @2 str_eq $ wanted "admin"
+                                ? = $ is_admin 1
+                                    1
+                                    @2 fail 403 "Admin access required."
+                                1
+
+// --- Ticket Access Check (cross-tenant -> -1/404, same-tenant different-BU -> 0/403, allowed -> 1) ---
+
+: check_ticket_access:int db:handle tid:str uid:str email:str is_ext:int is_admin:int
+    L p N AccessParam 1
+    . S $ p tid 0 $ tid
+    . S $ p uid 0 $ uid
+    . S $ p email 0 $ email
+    . S $ p is_ext 0 $ is_ext
+    . S $ p is_admin 0 $ is_admin
+    L rows @4 query $ db """
+        SELECT CASE
+          WHEN NOT EXISTS (SELECT 1 FROM "Ticket" WHERE "id" = :tid) THEN -1
+          WHEN :is_ext = 0 OR :is_admin = 1 THEN 1
+          WHEN EXISTS (
+            SELECT 1 FROM "Ticket" t
+            WHERE t."id" = :tid AND (
+              (t."businessUnitId" IS NOT NULL AND EXISTS (
+                SELECT 1 FROM "UserBusinessUnit" ubu
+                JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                JOIN "Client" c ON c."id" = b."clientId"
+                WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
+                  AND b."active" = true AND c."active" = true
+              ))
+              OR (lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
+                SELECT 1 FROM "UserBusinessUnit" ubu
+                JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                JOIN "Client" c ON c."id" = b."clientId"
+                WHERE ubu."userId" = :uid AND b."active" = true AND c."active" = true
+              ))
+            )
+          ) THEN 1
+          WHEN EXISTS (
+            SELECT 1 FROM "Ticket" t
+            JOIN "BusinessUnit" tb ON tb."id" = t."businessUnitId"
+            JOIN "BusinessUnit" ub ON ub."clientId" = tb."clientId" AND ub."active" = true
+            JOIN "Client" c ON c."id" = ub."clientId" AND c."active" = true
+            JOIN "UserBusinessUnit" ubu ON ubu."businessUnitId" = ub."id" AND ubu."userId" = :uid
+            WHERE t."id" = :tid
+          ) THEN 0
+          ELSE -1
+        END AS allowed
+    """ "AccessRow" $ p
+    ? = $ rows 0
+        -2
+        G $ rows allowed 0
+
+// --- Tripartite Health & Readiness Probes (public) ---
+
+: h_livez:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
+
+: h_shallow:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"shallow"}"""
+
+: probe_deps:int req:handle check_name:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "PingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
+            L st @1 open env "STORAGE_URL"
+            ? = $ st 0
+                @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"},"storage":{"status":"error","error":"open failed"}}}"""
+                @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"},"storage":{"status":"ok"}}}"""
+
+: h_readyz:int req:handle
+    @2 probe_deps > req "readiness"
+
+: h_deep:int req:handle
+    @2 probe_deps > req "deep"
+
+// --- Ticket Attachment Handlers ---
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_list_files:int req:handle tid:str
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L is_ext @2 ctx_int $ req "is_ext"
+    L is_admin @2 ctx_int $ req "is_admin"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L acc @6 check_ticket_access $ db $ tid $ uid $ email $ is_ext $ is_admin
+        ? = $ acc -2
+            @1 deny_err > req
+            ? = $ acc -1
+                @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                ? = $ acc 0
+                    @5 problem > req 403 "Forbidden" "forbidden" "Access denied for this ticket."
+                    L p N KeyParam 1
+                    . S $ p id 0 $ tid
+                    L rows @4 query $ db """
+                        SELECT
+                          f."id", f."ticketId", f."filename", f."mime", f."size",
+                          f."userId" AS "uploadedById",
+                          to_char(f."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+                        FROM "TicketFile" f
+                        WHERE f."ticketId" = :id
+                        ORDER BY f."createdAt" ASC
+                    """ "TicketFileDto" $ p
+                    ? = $ rows 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_upload_file:int req:handle tid:str
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L is_ext @2 ctx_int $ req "is_ext"
+    L is_admin @2 ctx_int $ req "is_admin"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L acc @6 check_ticket_access $ db $ tid $ uid $ email $ is_ext $ is_admin
+        ? = $ acc -2
+            @1 deny_err > req
+            ? = $ acc -1
+                @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                ? = $ acc 0
+                    @5 problem > req 403 "Forbidden" "forbidden" "Access denied for this ticket."
+                    L form @1 parse $ req
+                    ? = $ form 0
+                        @1 deny_err > req
+                        L part @2 file $ form "file"
+                        ? = $ part 0
+                            @5 problem > req 400 "Bad Request" "missing_file" "Multipart form field 'file' is required."
+                            L raw_fname @2 filename $ form "file"
+                            L fname ? = sl $ raw_fname 0 "attachment" $ raw_fname
+                            L raw_mime @2 content_type $ form "file"
+                            L mime ? = sl $ raw_mime 0 "application/octet-stream" $ raw_mime
+                            L fsize @2 part_size $ form "file"
+                            L tx @1 begin $ db
+                            ? = $ tx 0
+                                @1 deny_err > req
+                                L p N UploadParam 1
+                                . S $ p tid 0 $ tid
+                                . S $ p uid 0 $ uid
+                                . S $ p fname 0 $ fname
+                                . S $ p mime 0 $ mime
+                                . S $ p fsize 0 $ fsize
+                                L created @4 query $ tx """
+                                    WITH fid AS (SELECT gen_random_uuid()::text AS id)
+                                    INSERT INTO "TicketFile" ("id", "createdAt", "filename", "path", "mime", "encoding", "size", "ticketId", "userId")
+                                    SELECT fid.id, CURRENT_TIMESTAMP, :fname, 'tickets/' || :tid || '/' || fid.id, :mime, '7bit', :fsize, :tid, :uid
+                                    FROM fid
+                                    RETURNING
+                                      "path" AS obj_key, "id", "ticketId", "filename", "mime", "size",
+                                      "userId" AS "uploadedById",
+                                      to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+                                """ "CreatedFile" $ p
+                                ? = $ created 0
+                                    @1 deny_err > req
+                                    L obj_key G $ created obj_key 0
+                                    L st @1 open env "STORAGE_URL"
+                                    ? = $ st 0
+                                        @1 deny_err > req
+                                        L ok @4 put_file $ st $ obj_key $ part $ mime
+                                        ? = $ ok 0
+                                            @1 deny_err > req
+                                            ? @1 commit $ tx
+                                                L dto N TicketFileDto 1
+                                                . S $ dto id 0 G $ created id 0
+                                                . S $ dto ticketId 0 G $ created ticketId 0
+                                                . S $ dto filename 0 G $ created filename 0
+                                                . S $ dto mime 0 G $ created mime 0
+                                                . S $ dto size 0 G $ created size 0
+                                                . S $ dto uploadedById 0 G $ created uploadedById 0
+                                                . S $ dto createdAt 0 G $ created createdAt 0
+                                                @4 reply > req 201 "Content-Type: application/json" jpo $ dto 0
+                                                . @2 delete $ st $ obj_key
+                                                    @1 deny_err > req
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_download_file:int req:handle fid:str
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L is_ext @2 ctx_int $ req "is_ext"
+    L is_admin @2 ctx_int $ req "is_admin"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N FileAccessParam 1
+        . S $ p fid 0 $ fid
+        . S $ p uid 0 $ uid
+        . S $ p email 0 $ email
+        . S $ p is_ext 0 $ is_ext
+        . S $ p is_admin 0 $ is_admin
+        L rows @4 query $ db """
+            SELECT
+              CASE
+                WHEN :is_ext = 0 OR :is_admin = 1 THEN 1
+                WHEN (t."businessUnitId" IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM "UserBusinessUnit" ubu
+                  JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                  JOIN "Client" c ON c."id" = b."clientId"
+                  WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
+                    AND b."active" = true AND c."active" = true
+                ))
+                OR (lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
+                  SELECT 1 FROM "UserBusinessUnit" ubu
+                  JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                  JOIN "Client" c ON c."id" = b."clientId"
+                  WHERE ubu."userId" = :uid AND b."active" = true AND c."active" = true
+                )) THEN 1
+                WHEN EXISTS (
+                  SELECT 1 FROM "BusinessUnit" tb
+                  JOIN "BusinessUnit" ub ON ub."clientId" = tb."clientId" AND ub."active" = true
+                  JOIN "Client" c ON c."id" = ub."clientId" AND c."active" = true
+                  JOIN "UserBusinessUnit" ubu ON ubu."businessUnitId" = ub."id" AND ubu."userId" = :uid
+                  WHERE tb."id" = t."businessUnitId"
+                ) THEN 0
+                ELSE -1
+              END AS allowed,
+              f."path" AS obj_key, f."filename" AS fname, f."mime" AS mime
+            FROM "TicketFile" f
+            JOIN "Ticket" t ON t."id" = f."ticketId"
+            WHERE f."id" = :fid
+            LIMIT 1
+        """ "DownloadRow" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            ? = sl $ rows 0
+                @5 problem > req 404 "Not Found" "file_not_found" "Attachment not found."
+                L dl_acc G $ rows allowed 0
+                ? = $ dl_acc -1
+                    @5 problem > req 404 "Not Found" "file_not_found" "Attachment not found."
+                    ? = $ dl_acc 0
+                        @5 problem > req 403 "Forbidden" "forbidden" "Access denied for this attachment."
+                        L obj_key G $ rows obj_key 0
+                        L fname G $ rows fname 0
+                        L mime G $ rows mime 0
+                        L st @1 open env "STORAGE_URL"
+                        ? = $ st 0
+                            @1 deny_err > req
+                            ? @2 str_eq env "STORAGE_REDIRECT_SIGNED_URL" "1"
+                                L url @4 signed_url $ st $ obj_key "GET" 300
+                                ? = $ url 0
+                                    L data @3 get_bytes $ st $ obj_key 0
+                                    ? = $ data 0
+                                        @1 deny_err > req
+                                        L hdrs sc "Content-Type: " sc $ mime sc "\nContent-Disposition: attachment; filename=\"" sc $ fname "\""
+                                        @4 reply_bytes > req 200 $ hdrs $ data
+                                    @4 reply > req 302 sc "Location: " $ url ""
+                                L data @3 get_bytes $ st $ obj_key 0
+                                ? = $ data 0
+                                    @1 deny_err > req
+                                    L hdrs sc "Content-Type: " sc $ mime sc "\nContent-Disposition: attachment; filename=\"" sc $ fname "\""
+                                    @4 reply_bytes > req 200 $ hdrs $ data
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_delete_file:int req:handle fid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L tx @1 begin $ db
+        ? = $ tx 0
+            @1 deny_err > req
+            L p N KeyParam 1
+            . S $ p id 0 $ fid
+            L rows @4 query $ tx """DELETE FROM "TicketFile" WHERE "id" = :id RETURNING "path" AS obj_key""" "PathRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 404 "Not Found" "file_not_found" "Attachment not found."
+                    L obj_key G $ rows obj_key 0
+                    L st @1 open env "STORAGE_URL"
+                    ? = $ st 0
+                        @1 deny_err > req
+                        L ok @2 delete $ st $ obj_key
+                        ? = $ ok 0
+                            ? = @0 code 404
+                                ? @1 commit $ tx
+                                    @4 reply > req 204 "" ""
+                                    @1 deny_err > req
+                                @1 deny_err > req
+                            ? @1 commit $ tx
+                                @4 reply > req 204 "" ""
+                                @1 deny_err > req
+
+: h_fallback:int req:handle
+    @5 problem > req 404 "Not Found" "route_not_found" "No matching route in storage domain."
+
+: main:int
+    .
+        @1 set_guard_deny deny_err
+        .
+            rt env "STORAGE_PORT" 9
+                "GET" "/livez" h_livez
+                "GET" "/readyz" h_readyz
+                "GET" "/healthz" h_shallow
+                "GET" "/healthz/shallow" h_shallow
+                "GET" "/healthz/deep" h_deep
+                "GET" "/api/v2/storage/tickets/:tid/files" h_list_files
+                "POST" "/api/v2/storage/tickets/:tid/files" h_upload_file
+                "GET" "/api/v2/storage/files/:fid/download" h_download_file
+                "DELETE" "/api/v2/storage/files/:fid" h_delete_file
+                h_fallback
+            0
