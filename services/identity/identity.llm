@@ -1,0 +1,769 @@
+// Spearmint Identity Domain Service (/api/v2/identity)
+// Contract: packages/contracts/v2/domains/identity.yaml
+//
+// Uses llmlang v0.7.0 features:
+//   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff|admin"), typed ctx_{str,int}, set_guard_deny
+//   - Mandatory static types across shapes, params (handle), and return types
+//   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)
+//   - Row-oriented JSON serialization (jpo/jpa) + :json raw fields on UserProfile, UserSummary, RoleDto, AuthSession
+//   - ES256 IAP & OIDC verification + RS256 session JWT signing (jose) + OIDC PKCE exchange (http fetch)
+
+I http reply
+I http body
+I http fetch
+I http set_ctx_str
+I http set_ctx_int
+I http ctx_str
+I http set_guard_deny
+I bytes to_str
+I bytes read_file
+I json parse
+I json get_str
+I jose verify_iap
+I jose verify
+I jose claim
+I jose sign_rs256
+I pg begin
+I pg commit
+I db connect
+I db query
+I db exec
+I err code
+I err msg
+I err fail
+
+// Typed shapes (no identifier may start with reserved single-letter tokens N G S M X L I)
+# DummyParam val:int
+# EmailParam email:str
+# KeyParam id:str
+# BodyParam payload:str
+# KeyBodyParam id:str payload:str
+# ProvisionIapParam email:str name:str domains:str
+# OidcReconcileParam email:str name:str claims_json:str prefix:str
+# ProblemDetails type:str title:str status:int detail:str code:str
+# CallerRow uid:str is_admin:int is_ext:int
+# PingRow ok:int
+# CountRow total:int
+# TextRow id:str
+# AuthIapRow allowed:int uid:str claims_json:str expires_at:str
+# OidcResultRow allowed:int uid:str claims_json:str expires_at:str
+# UserProfile id:str email:str name:str isAdmin:bool isExternal:bool language:str businessUnits:json roles:json
+# UserSummary id:str email:str name:str isAdmin:bool isExternal:bool language:str createdAt:str
+# RoleDto id:str name:str description:str permissions:json isDefault:bool createdAt:str
+# AuthSession token:str expiresAt:str user:json
+
+// --- Helpers & RFC 9457 Problem Details ---
+
+: str_eq:int a:str b:str
+    ? = sl $ a sl $ b
+        ? = sf $ a $ b 0
+            1
+            0
+        0
+
+: problem:int req:handle status:int title:str code:str detail:str
+    L pd N ProblemDetails 1
+    . S $ pd type 0 sc "https://spearmint.barefootcoders.com/errors/" $ code
+    . S $ pd title 0 $ title
+    . S $ pd status 0 $ status
+    . S $ pd detail 0 $ detail
+    . S $ pd code 0 $ code
+    @4 reply > req $ status "Content-Type: application/problem+json" jpo $ pd 0
+
+: deny_err:int req:handle
+    L c @0 code
+    L raw_m @0 msg
+    L m ? = sl $ raw_m 0 "Request denied." $ raw_m
+    ? = $ c 409
+        @5 problem > req 409 "Conflict" "conflict" $ m
+        ? = $ c 400
+            @5 problem > req 400 "Bad Request" "bad_request" $ m
+            ? = $ c 401
+                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+                ? = $ c 403
+                    @5 problem > req 403 "Forbidden" "forbidden" $ m
+                    ? = $ c 404
+                        @5 problem > req 404 "Not Found" "not_found" $ m
+                        ? = $ c 503
+                            @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+                            ? = $ c 504
+                                @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
+                                @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+
+// Load RS256 session signing PEM from SESSION_SIGNING_KEY_FILE or SESSION_SIGNING_KEY_PEM.
+: load_signing_pem:str
+    L kf env "SESSION_SIGNING_KEY_FILE"
+    ? gt sl $ kf 0
+        L raw @1 read_file $ kf
+        ? = $ raw 0
+            ""
+            @1 to_str $ raw
+        env "SESSION_SIGNING_KEY_PEM"
+
+: mint_session_jwt:str claims_json:str
+    L pem @0 load_signing_pem
+    ? = sl $ pem 0
+        ""
+        L raw_kid env "SESSION_SIGNING_KID"
+        L kid ? = sl $ raw_kid 0 "spearmint-session-1" $ raw_kid
+        L tok @3 sign_rs256 $ claims_json $ pem $ kid
+        ? = $ tok 0
+            ""
+            $ tok
+
+// --- Stacked Route Guards (IAP or OIDC Bearer -> Postgres User RBAC) ---
+
+: auth_user:int req:handle
+    L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+    ? gt sl $ iap_hdr 0
+        L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+        ? = $ c1 0
+            0
+            @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
+        L auth_hdr hdr $ req "authorization"
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+            ? = $ c2 0
+                0
+                @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
+            @2 fail 401 "Valid IAP or OIDC Bearer token required."
+
+: require_role:int req:handle wanted:str
+    L email @2 ctx_str $ req "email"
+    ? = $ email 0
+        @2 fail 401 "Authentication required."
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            0
+            L p N EmailParam 1
+            . S $ p email 0 $ email
+            L rows @4 query $ db """
+                SELECT
+                  "id" AS uid,
+                  CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
+                  CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
+                FROM "User"
+                WHERE lower("email") = lower(:email)
+                LIMIT 1
+            """ "CallerRow" $ p
+            ? = $ rows 0
+                0
+                ? = sl $ rows 0
+                    @2 fail 403 "User not provisioned."
+                    L uid sc "" G $ rows uid 0
+                    L is_admin G $ rows is_admin 0
+                    L is_ext G $ rows is_ext 0
+                    . @3 set_ctx_str $ req "user_id" $ uid
+                    . @3 set_ctx_int $ req "is_admin" $ is_admin
+                    . @3 set_ctx_int $ req "is_ext" $ is_ext
+                    ? @2 str_eq $ wanted "portal"
+                        1
+                        ? = $ is_ext 1
+                            @2 fail 403 "Internal staff access required."
+                            ? @2 str_eq $ wanted "admin"
+                                ? = $ is_admin 1
+                                    1
+                                    @2 fail 403 "Admin access required."
+                                1
+
+// --- Tripartite Health & Readiness Probes (public) ---
+
+: h_livez:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
+
+: h_shallow:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"shallow"}"""
+
+: probe_db:int req:handle check_name:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "PingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
+            @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
+
+: h_readyz:int req:handle
+    @2 probe_db > req "readiness"
+
+: h_deep:int req:handle
+    @2 probe_db > req "deep"
+
+// --- Shared Typed Projection Queries ---
+
+: query_profile:UserProfile db:handle uid:str
+    L p N KeyParam 1
+    . S $ p id 0 $ uid
+    @4 query $ db """
+        SELECT
+          u."id", u."email", u."name",
+          u."isAdmin", u."external_user" AS "isExternal",
+          COALESCE(u."language", 'en') AS "language",
+          COALESCE((
+            SELECT json_agg(json_build_object(
+              'id', b."id", 'name', b."name", 'slug', b."slug",
+              'clientId', c."id", 'clientName', c."name"
+            ) ORDER BY c."name" ASC, b."name" ASC)
+            FROM "UserBusinessUnit" ubu
+            JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+            JOIN "Client" c ON c."id" = b."clientId"
+            WHERE ubu."userId" = u."id" AND b."active" = true AND c."active" = true
+          ), '[]'::json)::text AS "businessUnits",
+          COALESCE((
+            SELECT json_agg(r."name" ORDER BY r."name" ASC)
+            FROM "_RoleToUser" rtu
+            JOIN "Role" r ON r."id" = rtu."A"
+            WHERE rtu."B" = u."id"
+          ), '[]'::json)::text AS "roles"
+        FROM "User" u
+        WHERE u."id" = :id
+    """ "UserProfile" $ p
+
+: query_user_summary:UserSummary db:handle uid:str
+    L p N KeyParam 1
+    . S $ p id 0 $ uid
+    @4 query $ db """
+        SELECT
+          u."id", u."email", u."name",
+          u."isAdmin", u."external_user" AS "isExternal",
+          COALESCE(u."language", 'en') AS "language",
+          to_char(u."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+        FROM "User" u
+        WHERE u."id" = :id
+    """ "UserSummary" $ p
+
+: query_role:RoleDto db:handle rid:str
+    L p N KeyParam 1
+    . S $ p id 0 $ rid
+    @4 query $ db """
+        SELECT
+          r."id", r."name", r."description",
+          COALESCE((
+            SELECT json_agg(CASE WHEN jsonb_typeof(e) = 'string' THEN e #>> '{}' ELSE e::text END)
+            FROM unnest(COALESCE(r."permissions", ARRAY[]::jsonb[])) AS e
+          ), '[]'::json)::text AS "permissions",
+          r."isDefault",
+          to_char(r."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+        FROM "Role" r
+        WHERE r."id" = :id
+    """ "RoleDto" $ p
+
+// --- Auth Handlers ---
+
+: h_auth_config:int req:handle
+    L local_on ? @2 str_eq env "LOCAL_LOGIN_ENABLED" "true" "true" "false"
+    L iap_on ? @2 str_eq env "IAP_ENABLED" "true" "true" "false"
+    L raw_iap_url env "IAP_LOGIN_URL"
+    L iap_url ? = sl $ raw_iap_url 0 "/api/v2/identity/auth/iap/login" $ raw_iap_url
+    L oidc_on ? @2 str_eq env "OIDC_ENABLED" "true" "true" "false"
+    L oidc_url env "OIDC_AUTHORIZATION_URL"
+    L raw_label env "OIDC_BUTTON_LABEL"
+    L oidc_label ? = sl $ raw_label 0 "Sign in with SSO" $ raw_label
+    L oidc_part ? gt sl $ oidc_url 0
+        sc """{"enabled":""" sc $ oidc_on sc ""","authorizationUrl":"""" sc $ oidc_url sc """","buttonLabel":"""" sc $ oidc_label """"}"""
+        sc """{"enabled":""" sc $ oidc_on sc ""","buttonLabel":"""" sc $ oidc_label """"}"""
+    L payload sc """{"localLoginEnabled":""" sc $ local_on sc ""","iap":{"enabled":""" sc $ iap_on sc ""","loginUrl":"""" sc $ iap_url sc """"},"oidc":""" sc $ oidc_part "}"
+    @4 reply > req 200 "Content-Type: application/json" $ payload
+
+: h_iap_login:int req:handle
+    ? @2 str_eq env "IAP_ENABLED" "true"
+        L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+        ? = sl $ iap_hdr 0
+            @5 problem > req 401 "Unauthorized" "missing_assertion" "Google Cloud IAP assertion header is required."
+            L claims @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+            ? = $ claims 0
+                @1 deny_err > req
+                L email @2 claim $ claims "email"
+                ? = $ email 0
+                    @5 problem > req 401 "Unauthorized" "invalid_assertion" "IAP assertion is missing email claim."
+                    L raw_name @2 claim $ claims "name"
+                    L uname ? = $ raw_name 0 "" $ raw_name
+                    L raw_doms env "IAP_ALLOWED_DOMAINS"
+                    L domains ? = sl $ raw_doms 0 "barefootcoders.com" $ raw_doms
+                    L db @2 connect "postgresql" env "DATABASE_URL"
+                    ? = $ db 0
+                        @1 deny_err > req
+                        L p N ProvisionIapParam 1
+                        . S $ p email 0 $ email
+                        . S $ p name 0 $ uname
+                        . S $ p domains 0 $ domains
+                        L res @4 query $ db """
+                            WITH cfg AS (
+                              SELECT lower(trim(:email)) AS em,
+                                     split_part(lower(trim(:email)), '@', 2) AS dom,
+                                     string_to_array(lower(replace(:domains, ' ', '')), ',') AS allowed
+                            ),
+                            ok AS (SELECT em, dom, (dom <> '' AND dom = ANY(allowed)) AS is_ok FROM cfg),
+                            up AS (
+                              INSERT INTO "User" ("id", "email", "name", "isAdmin", "external_user", "firstLogin", "createdAt", "updatedAt")
+                              SELECT gen_random_uuid()::text, ok.em, COALESCE(NULLIF(trim(:name), ''), split_part(ok.em, '@', 1)),
+                                     true, false, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                              FROM ok WHERE ok.is_ok
+                              ON CONFLICT ("email") DO UPDATE SET "external_user" = false, "updatedAt" = CURRENT_TIMESTAMP
+                              RETURNING "id", "email", "isAdmin"
+                            )
+                            SELECT
+                              CASE WHEN ok.is_ok THEN 1 ELSE 0 END AS allowed,
+                              COALESCE(up."id", '') AS uid,
+                              COALESCE(json_build_object(
+                                'iss', 'spearmint-identity', 'sub', up."id", 'email', up."email",
+                                'isAdmin', up."isAdmin", 'isExternal', false,
+                                'iat', extract(epoch from now())::bigint,
+                                'exp', extract(epoch from now() + interval '1 hour')::bigint
+                              )::text, '') AS claims_json,
+                              to_char((now() + interval '1 hour') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
+                            FROM ok LEFT JOIN up ON true
+                        """ "AuthIapRow" $ p
+                        ? = $ res 0
+                            @1 deny_err > req
+                            ? = G $ res allowed 0 0
+                                @5 problem > req 403 "Forbidden" "domain_not_allowed" "Email domain is not authorized for IAP staff login."
+                                L tok @1 mint_session_jwt G $ res claims_json 0
+                                L raw_dash env "DASHBOARD_URL"
+                                L dash ? = sl $ raw_dash 0 "/" $ raw_dash
+                                L hdrs ? gt sl $ tok 0
+                                    sc "Location: " sc $ dash sc "\nSet-Cookie: session=" sc $ tok "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600"
+                                    sc "Location: " $ dash
+                                @4 reply > req 302 $ hdrs ""
+        @5 problem > req 403 "Forbidden" "iap_disabled" "Google Cloud IAP authentication is not enabled."
+
+: h_oidc_callback:int req:handle
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L jdoc @1 parse $ bstr
+        ? = $ jdoc 0
+            @5 problem > req 400 "Bad Request" "invalid_json" "Request body must be valid JSON."
+            L code @2 get_str $ jdoc "code"
+            L state @2 get_str $ jdoc "state"
+            ? = sl $ code 0
+                @5 problem > req 400 "Bad Request" "missing_code" "Authorization code is required."
+                ? = sl $ state 0
+                    @5 problem > req 400 "Bad Request" "missing_state" "OIDC state is required."
+                    L verifier @2 get_str $ jdoc "codeVerifier"
+                    L f1 sc "grant_type=authorization_code&code=" sc $ code sc "&client_id=" sc env "OIDC_AUDIENCE" sc "&redirect_uri=" env "OIDC_REDIRECT_URI"
+                    L f2 ? gt sl $ verifier 0 sc $ f1 sc "&code_verifier=" $ verifier $ f1
+                    L sec env "OIDC_CLIENT_SECRET"
+                    L fbody ? gt sl $ sec 0 sc $ f2 sc "&client_secret=" $ sec $ f2
+                    L tok_resp @4 fetch "POST" env "OIDC_TOKEN_URL" "Content-Type: application/x-www-form-urlencoded" $ fbody
+                    L nl sf $ tok_resp "\n"
+                    ? lt $ nl 1
+                        @5 problem > req 401 "Unauthorized" "oidc_exchange_failed" "Failed to exchange OIDC authorization code."
+                        L http_st ss $ tok_resp 0 $ nl
+                        ? @2 str_eq $ http_st "200"
+                            L tok_body ss $ tok_resp + $ nl 1 - sl $ tok_resp + $ nl 1
+                            L tdoc @1 parse $ tok_body
+                            ? = $ tdoc 0
+                                @5 problem > req 401 "Unauthorized" "oidc_exchange_failed" "Invalid JSON from OIDC token endpoint."
+                                L id_tok @2 get_str $ tdoc "id_token"
+                                ? = sl $ id_tok 0
+                                    @5 problem > req 401 "Unauthorized" "missing_id_token" "OIDC token response did not contain an id_token."
+                                    L claims_str @3 verify $ id_tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+                                    ? = $ claims_str 0
+                                        @1 deny_err > req
+                                        L email @2 claim $ claims_str "email"
+                                        ? = $ email 0
+                                            @5 problem > req 401 "Unauthorized" "missing_email" "OIDC id_token is missing email claim."
+                                            L raw_name @2 claim $ claims_str "name"
+                                            L uname ? = $ raw_name 0 "" $ raw_name
+                                            L raw_pref env "OIDC_BU_GROUP_PREFIX"
+                                            L prefix ? = sl $ raw_pref 0 "bu:" $ raw_pref
+                                            L db @2 connect "postgresql" env "DATABASE_URL"
+                                            ? = $ db 0
+                                                @1 deny_err > req
+                                                L tx @1 begin $ db
+                                                ? = $ tx 0
+                                                    @1 deny_err > req
+                                                    L p N OidcReconcileParam 1
+                                                    . S $ p email 0 $ email
+                                                    . S $ p name 0 $ uname
+                                                    . S $ p claims_json 0 $ claims_str
+                                                    . S $ p prefix 0 $ prefix
+                                                    L res @4 query $ tx """
+                                                        WITH cfg AS (
+                                                          SELECT lower(trim(:email)) AS em, lower(trim(:prefix)) AS pref, :claims_json::jsonb AS cj
+                                                        ),
+                                                        slugs AS (
+                                                          SELECT DISTINCT trim(both '-' from regexp_replace(substr(lower(trim(g)), length(cfg.pref) + 1), '[^a-z0-9]+', '-', 'g')) AS slug
+                                                          FROM cfg,
+                                                               LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(cfg.cj->'groups') = 'array' THEN cfg.cj->'groups' ELSE '[]'::jsonb END) AS g
+                                                          WHERE lower(trim(g)) LIKE cfg.pref || '%'
+                                                        ),
+                                                        matched_bus AS (
+                                                          SELECT b."id"
+                                                          FROM "BusinessUnit" b
+                                                          JOIN "Client" c ON c."id" = b."clientId"
+                                                          JOIN slugs s ON s.slug = b."slug"
+                                                          WHERE b."active" = true AND c."active" = true AND s.slug <> ''
+                                                        ),
+                                                        existing_u AS (
+                                                          SELECT u."id", u."external_user", u."isAdmin"
+                                                          FROM "User" u, cfg WHERE lower(u."email") = cfg.em LIMIT 1
+                                                        ),
+                                                        existing_manual AS (
+                                                          SELECT count(*)::int AS cnt
+                                                          FROM "UserBusinessUnit" ubu
+                                                          JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                                                          JOIN "Client" c ON c."id" = b."clientId"
+                                                          JOIN existing_u eu ON eu."id" = ubu."userId"
+                                                          WHERE ubu."source" = 'manual' AND b."active" = true AND c."active" = true
+                                                        ),
+                                                        gate AS (
+                                                          SELECT (
+                                                            EXISTS (SELECT 1 FROM existing_u WHERE "external_user" = false)
+                                                            OR EXISTS (SELECT 1 FROM matched_bus)
+                                                            OR COALESCE((SELECT cnt FROM existing_manual), 0) > 0
+                                                          ) AS is_ok
+                                                        ),
+                                                        up AS (
+                                                          INSERT INTO "User" ("id", "email", "name", "isAdmin", "external_user", "firstLogin", "createdAt", "updatedAt")
+                                                          SELECT gen_random_uuid()::text, cfg.em, COALESCE(NULLIF(trim(:name), ''), split_part(cfg.em, '@', 1)),
+                                                                 false, true, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                                                          FROM cfg, gate WHERE gate.is_ok
+                                                          ON CONFLICT ("email") DO UPDATE SET "firstLogin" = false, "updatedAt" = CURRENT_TIMESTAMP
+                                                          RETURNING "id", "email", "isAdmin", "external_user"
+                                                        ),
+                                                        del_oidc AS (
+                                                          DELETE FROM "UserBusinessUnit" ubu USING up
+                                                          WHERE ubu."userId" = up."id" AND ubu."source" = 'oidc'
+                                                            AND ubu."businessUnitId" NOT IN (SELECT "id" FROM matched_bus)
+                                                        ),
+                                                        ins_oidc AS (
+                                                          INSERT INTO "UserBusinessUnit" ("userId", "businessUnitId", "source", "createdAt")
+                                                          SELECT up."id", mb."id", 'oidc', CURRENT_TIMESTAMP
+                                                          FROM up, matched_bus mb
+                                                          ON CONFLICT ("userId", "businessUnitId") DO NOTHING
+                                                        )
+                                                        SELECT
+                                                          CASE WHEN gate.is_ok THEN 1 ELSE 0 END AS allowed,
+                                                          COALESCE(up."id", '') AS uid,
+                                                          COALESCE(json_build_object(
+                                                            'iss', 'spearmint-identity', 'sub', up."id", 'email', up."email",
+                                                            'isAdmin', up."isAdmin", 'isExternal', up."external_user",
+                                                            'iat', extract(epoch from now())::bigint,
+                                                            'exp', extract(epoch from now() + interval '1 hour')::bigint
+                                                          )::text, '') AS claims_json,
+                                                          to_char((now() + interval '1 hour') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
+                                                        FROM gate LEFT JOIN up ON true
+                                                    """ "OidcResultRow" $ p
+                                                    ? = $ res 0
+                                                        @1 deny_err > req
+                                                        ? = G $ res allowed 0 0
+                                                            @5 problem > req 403 "Forbidden" "no_business_unit" "Access denied. Your account is not assigned to an active business unit."
+                                                            L uid sc "" G $ res uid 0
+                                                            L claims_out sc "" G $ res claims_json 0
+                                                            L exp_at sc "" G $ res expires_at 0
+                                                            L prof @2 query_profile $ tx $ uid
+                                                            ? = $ prof 0
+                                                                @1 deny_err > req
+                                                                ? @1 commit $ tx
+                                                                    L tok @1 mint_session_jwt $ claims_out
+                                                                    L final_tok ? gt sl $ tok 0 $ tok $ id_tok
+                                                                    L sess N AuthSession 1
+                                                                    . S $ sess token 0 $ final_tok
+                                                                    . S $ sess expiresAt 0 $ exp_at
+                                                                    . S $ sess user 0 jpo $ prof 0
+                                                                    L hdrs sc "Content-Type: application/json\nSet-Cookie: session=" sc $ final_tok "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600"
+                                                                    @4 reply > req 200 $ hdrs jpo $ sess 0
+                                                                    @1 deny_err > req
+                            @5 problem > req 401 "Unauthorized" "oidc_exchange_failed" "OIDC token endpoint rejected authorization code."
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_logout:int req:handle
+    @4 reply > req 204 "Set-Cookie: session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" ""
+
+// --- Profile Handlers ---
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_get_profile:int req:handle
+    L uid @2 ctx_str $ req "user_id"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L rows @2 query_profile $ db $ uid
+        ? = $ rows 0
+            @1 deny_err > req
+            ? = sl $ rows 0
+                @5 problem > req 404 "Not Found" "user_not_found" "User not found."
+                @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_update_profile:int req:handle
+    L uid @2 ctx_str $ req "user_id"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ uid
+            . S $ p payload 0 $ bstr
+            L n @3 exec $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                UPDATE "User" u SET
+                  "name" = CASE WHEN jsonb_exists(j.d, 'name') AND length(trim(COALESCE(j.d->>'name', ''))) > 0 THEN trim(j.d->>'name') ELSE u."name" END,
+                  "language" = CASE WHEN jsonb_exists(j.d, 'language') AND length(trim(COALESCE(j.d->>'language', ''))) >= 2 THEN trim(j.d->>'language') ELSE u."language" END,
+                  "notify_ticket_created" = CASE WHEN jsonb_exists(j.d, 'notifyTicketCreated') THEN (j.d->>'notifyTicketCreated')::boolean ELSE u."notify_ticket_created" END,
+                  "notify_ticket_status_changed" = CASE WHEN jsonb_exists(j.d, 'notifyTicketStatusChanged') THEN (j.d->>'notifyTicketStatusChanged')::boolean ELSE u."notify_ticket_status_changed" END,
+                  "notify_ticket_comments" = CASE WHEN jsonb_exists(j.d, 'notifyTicketComments') THEN (j.d->>'notifyTicketComments')::boolean ELSE u."notify_ticket_comments" END,
+                  "notify_ticket_assigned" = CASE WHEN jsonb_exists(j.d, 'notifyTicketAssigned') THEN (j.d->>'notifyTicketAssigned')::boolean ELSE u."notify_ticket_assigned" END,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                FROM j
+                WHERE u."id" = :id
+            """ $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                L rows @2 query_profile $ db $ uid
+                ? = $ rows 0
+                    @1 deny_err > req
+                    @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+// --- Users Directory Handlers ---
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_list_users:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT
+              u."id", u."email", u."name",
+              u."isAdmin", u."external_user" AS "isExternal",
+              COALESCE(u."language", 'en') AS "language",
+              to_char(u."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+            FROM "User" u
+            WHERE :val = 1
+            ORDER BY u."email" ASC
+        """ "UserSummary" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+            @4 reply > req 200 "Content-Type: application/json" $ body
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_get_user:int req:handle uid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L rows @2 query_user_summary $ db $ uid
+        ? = $ rows 0
+            @1 deny_err > req
+            ? = sl $ rows 0
+                @5 problem > req 404 "Not Found" "user_not_found" "User not found."
+                @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_update_user:int req:handle uid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L tx @1 begin $ db
+            ? = $ tx 0
+                @1 deny_err > req
+                L p N KeyBodyParam 1
+                . S $ p id 0 $ uid
+                . S $ p payload 0 $ bstr
+                L updated @4 query $ tx """
+                    WITH j AS (SELECT :payload::jsonb AS d),
+                    upd AS (
+                      UPDATE "User" u SET
+                        "name" = CASE WHEN jsonb_exists(j.d, 'name') AND length(trim(COALESCE(j.d->>'name', ''))) > 0 THEN trim(j.d->>'name') ELSE u."name" END,
+                        "isAdmin" = CASE WHEN jsonb_exists(j.d, 'isAdmin') THEN (j.d->>'isAdmin')::boolean ELSE u."isAdmin" END,
+                        "updatedAt" = CURRENT_TIMESTAMP
+                      FROM j WHERE u."id" = :id
+                      RETURNING u."id"
+                    ),
+                    del_r AS (
+                      DELETE FROM "_RoleToUser" rtu USING upd, j
+                      WHERE rtu."B" = upd."id" AND jsonb_exists(j.d, 'roleIds') AND jsonb_typeof(j.d->'roleIds') = 'array'
+                    ),
+                    ins_r AS (
+                      INSERT INTO "_RoleToUser" ("A", "B")
+                      SELECT r."id", upd."id"
+                      FROM upd, j,
+                           LATERAL jsonb_array_elements_text(CASE WHEN jsonb_exists(j.d, 'roleIds') AND jsonb_typeof(j.d->'roleIds') = 'array' THEN j.d->'roleIds' ELSE '[]'::jsonb END) AS rid
+                      JOIN "Role" r ON r."id" = rid
+                      ON CONFLICT ("A", "B") DO NOTHING
+                    )
+                    SELECT "id" FROM upd
+                """ "TextRow" $ p
+                ? = $ updated 0
+                    @1 deny_err > req
+                    ? = sl $ updated 0
+                        @5 problem > req 404 "Not Found" "user_not_found" "User not found."
+                        L full @2 query_user_summary $ tx $ uid
+                        ? = $ full 0
+                            @1 deny_err > req
+                            ? @1 commit $ tx
+                                @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+                                @1 deny_err > req
+
+// --- RBAC Roles Handlers ---
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_list_roles:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT
+              r."id", r."name", r."description",
+              COALESCE((
+                SELECT json_agg(CASE WHEN jsonb_typeof(e) = 'string' THEN e #>> '{}' ELSE e::text END)
+                FROM unnest(COALESCE(r."permissions", ARRAY[]::jsonb[])) AS e
+              ), '[]'::json)::text AS "permissions",
+              r."isDefault",
+              to_char(r."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+            FROM "Role" r
+            WHERE :val = 1
+            ORDER BY r."name" ASC
+        """ "RoleDto" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_create_role:int req:handle
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N BodyParam 1
+            . S $ p payload 0 $ bstr
+            L created @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                INSERT INTO "Role" ("id", "name", "description", "permissions", "isDefault", "createdAt", "updatedAt")
+                SELECT gen_random_uuid()::text, trim(j.d->>'name'), NULLIF(j.d->>'description', ''),
+                       ARRAY(SELECT to_jsonb(elem) FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(j.d->'permissions') = 'array' THEN j.d->'permissions' ELSE '[]'::jsonb END) AS elem),
+                       COALESCE((j.d->>'isDefault')::boolean, false), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                FROM j
+                WHERE length(trim(COALESCE(j.d->>'name', ''))) > 0 AND jsonb_typeof(j.d->'permissions') = 'array'
+                RETURNING "id"
+            """ "TextRow" $ p
+            ? = $ created 0
+                @1 deny_err > req
+                ? = sl $ created 0
+                    @5 problem > req 400 "Bad Request" "missing_required_fields" "Both name and permissions array are required."
+                    L full @2 query_role $ db G $ created id 0
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_update_role:int req:handle rid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ rid
+            . S $ p payload 0 $ bstr
+            L n @3 exec $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                UPDATE "Role" r SET
+                  "name" = CASE WHEN jsonb_exists(j.d, 'name') AND length(trim(COALESCE(j.d->>'name', ''))) > 0 THEN trim(j.d->>'name') ELSE r."name" END,
+                  "description" = CASE WHEN jsonb_exists(j.d, 'description') THEN j.d->>'description' ELSE r."description" END,
+                  "permissions" = CASE WHEN jsonb_exists(j.d, 'permissions') AND jsonb_typeof(j.d->'permissions') = 'array' THEN ARRAY(SELECT to_jsonb(elem) FROM jsonb_array_elements_text(j.d->'permissions') AS elem) ELSE r."permissions" END,
+                  "isDefault" = CASE WHEN jsonb_exists(j.d, 'isDefault') THEN (j.d->>'isDefault')::boolean ELSE r."isDefault" END,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                FROM j
+                WHERE r."id" = :id
+            """ $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                ? = $ n 0
+                    @5 problem > req 404 "Not Found" "role_not_found" "Role not found."
+                    L full @2 query_role $ db $ rid
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_delete_role:int req:handle rid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L tx @1 begin $ db
+        ? = $ tx 0
+            @1 deny_err > req
+            L gp N KeyParam 1
+            . S $ gp id 0 $ rid
+            L guard @4 query $ tx """
+                SELECT CASE
+                  WHEN NOT EXISTS (SELECT 1 FROM "Role" WHERE "id" = :id) THEN -1
+                  WHEN EXISTS (SELECT 1 FROM "Role" WHERE "id" = :id AND "isDefault" = true) THEN 0
+                  ELSE 1
+                END AS total
+            """ "CountRow" $ gp
+            ? = $ guard 0
+                @1 deny_err > req
+                L status G $ guard total 0
+                ? = $ status -1
+                    @5 problem > req 404 "Not Found" "role_not_found" "Role not found."
+                    ? = $ status 0
+                        @5 problem > req 409 "Conflict" "default_role_protected" "Cannot delete a default RBAC role."
+                        L n @3 exec $ tx """DELETE FROM "Role" WHERE "id" = :id""" $ gp
+                        ? lt $ n 0
+                            @1 deny_err > req
+                            ? @1 commit $ tx
+                                @4 reply > req 204 "" ""
+                                @1 deny_err > req
+
+: h_fallback:int req:handle
+    @5 problem > req 404 "Not Found" "route_not_found" "No matching route in identity domain."
+
+: main:int
+    .
+        @1 set_guard_deny deny_err
+        .
+            rt env "IDENTITY_PORT" 18
+                "GET" "/livez" h_livez
+                "GET" "/readyz" h_readyz
+                "GET" "/healthz" h_shallow
+                "GET" "/healthz/shallow" h_shallow
+                "GET" "/healthz/deep" h_deep
+                "GET" "/api/v2/identity/auth/config" h_auth_config
+                "GET" "/api/v2/identity/auth/iap/login" h_iap_login
+                "POST" "/api/v2/identity/auth/oidc/callback" h_oidc_callback
+                "POST" "/api/v2/identity/auth/logout" h_logout
+                "GET" "/api/v2/identity/profile" h_get_profile
+                "PATCH" "/api/v2/identity/profile" h_update_profile
+                "GET" "/api/v2/identity/users" h_list_users
+                "GET" "/api/v2/identity/users/:uid" h_get_user
+                "PATCH" "/api/v2/identity/users/:uid" h_update_user
+                "GET" "/api/v2/identity/roles" h_list_roles
+                "POST" "/api/v2/identity/roles" h_create_role
+                "PATCH" "/api/v2/identity/roles/:rid" h_update_role
+                "DELETE" "/api/v2/identity/roles/:rid" h_delete_role
+                h_fallback
+            0
