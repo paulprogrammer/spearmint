@@ -1,23 +1,24 @@
 # Multi-stage llmlang build -> FROM scratch distroless runtime for Spearmint Tenancy (/api/v2/tenancy)
 #
-# Prerequisite: build the cacheable localhost/llmlang-builder:latest intermediate once:
+# Prerequisite: build the cacheable localhost/llmlang-builder:0.7.0 intermediate once
+# (fetches the prebuilt llmlang GitHub release with prebuilt runtime; zero Rust/Cargo):
 #   podman build --platform linux/amd64 \
 #     -f services/Dockerfile.llmlang-builder \
-#     -t localhost/llmlang-builder:latest \
-#     ../llmlang
+#     --build-arg LLMLANG_VERSION=v0.7.0 \
+#     -t localhost/llmlang-builder:0.7.0 .
 #
-# Fast inner-loop service build (~15s, ~35 MB scratch image with zero shell/package manager):
+# Fast inner-loop service build (~13 MB scratch image, 7 shared libs, portable x86-64-v2):
 #   podman build --platform linux/amd64 \
 #     -f services/tenancy/Dockerfile \
-#     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:latest \
-#     -t localhost/spearmint-tenancy:0.1.0 .
+#     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:0.7.0 \
+#     -t localhost/spearmint-tenancy:0.1.5 .
 
-ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:latest
+ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:0.7.0
 
 FROM ${LLMLANG_BUILDER_IMAGE} AS build
 WORKDIR /src
 COPY services/tenancy/tenancy.llm ./tenancy.llm
-RUN /opt/llmlang/llm-clang -I /opt/llmlang/lib /src/tenancy.llm -o /src/spearmint-tenancy && \
+RUN LLM_CPU=x86-64-v2 /opt/llmlang/llm-clang -I /opt/llmlang/lib /src/tenancy.llm -o /src/spearmint-tenancy && \
     strip --strip-unneeded /src/spearmint-tenancy
 
 # Assemble minimal rootfs: stripped binary + exact ldd .so closure + TLS CA bundle + minimal /etc

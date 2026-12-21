@@ -1,45 +1,44 @@
 # Cacheable builder image for compiling and linking llmlang /api/v2 services.
-# Build once from the sibling llmlang repository context:
-#   podman build --platform linux/amd64 \
-#     -f /path/to/spearmint/services/Dockerfile.llmlang-builder \
-#     -t llmlang-builder:latest \
-#     /path/to/llmlang
+# Uses the prebuilt llmlang v0.6.2+ GitHub release tarball (compiler + prebuilt
+# libllm_rt.a / libllm_components.a / lib/*.llmi — zero Rust/Cargo required).
 #
-# Pre-compiles the Rust component workspace (jose, multipart, store_gcs) so
-# inner-loop service builds skip Cargo compilation and link in ~2 seconds.
+# Build once from this repository root (no local llmlang checkout required):
+#   podman build --platform linux/amd64 \
+#     -f services/Dockerfile.llmlang-builder \
+#     --build-arg LLMLANG_VERSION=v0.7.0 \
+#     -t localhost/llmlang-builder:0.7.0 .
 
 FROM registry.fedoraproject.org/fedora:44 AS base
+ARG LLMLANG_VERSION=v0.7.0
+ARG LLMLANG_REPO=paulprogrammer/llmlang
+ARG TARGETARCH=amd64
+
 RUN dnf install -y --setopt=install_weak_deps=False \
+      curl \
+      tar \
+      gzip \
       clang \
-      libpq-devel \
+      libstdc++ \
       openssl-devel \
       mbedtls-devel \
-      libcurl-devel \
       sqlite-devel \
       pkgconf-pkg-config \
-      rust \
-      cargo \
       zlib-ng-compat \
       libzstd \
-      findutils \
     && dnf clean all
 
 WORKDIR /opt/llmlang
-COPY llm-clang ./llm-clang
-COPY target/release/llmlang ./target/release/llmlang
-COPY src/runtime ./src/runtime
-COPY lib/Cargo.toml lib/Cargo.lock ./lib/
-COPY lib/llm-rt-sys ./lib/llm-rt-sys
-COPY lib/llm-components ./lib/llm-components
-COPY lib/jose ./lib/jose
-COPY lib/multipart ./lib/multipart
-COPY lib/store_gcs ./lib/store_gcs
-COPY lib/pg ./lib/pg
-COPY lib/spool ./lib/spool
-COPY lib/store ./lib/store
 
-# Pre-warm Cargo release artifacts for all Rust components (jose, multipart, store_gcs)
-RUN cd /opt/llmlang/lib && \
-    cargo build --release --manifest-path /opt/llmlang/lib/Cargo.toml -p llm-components --features "jose,multipart,store_gcs"
+# Fetch prebuilt llmlang release (llmlang, llm-mcp, llm-clang, runtime/*.a, lib/*.llmi)
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) rel_arch="x86_64" ;; \
+      arm64) rel_arch="arm64" ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/${LLMLANG_REPO}/releases/download/${LLMLANG_VERSION}/llmlang-linux-${rel_arch}.tar.gz" \
+      | tar -xz -C /opt/llmlang; \
+    chmod +x /opt/llmlang/llm-clang /opt/llmlang/llmlang /opt/llmlang/llm-mcp; \
+    /opt/llmlang/llmlang --version
 
-ENV PATH="/opt/llmlang/target/release:/opt/llmlang:${PATH}"
+ENV PATH="/opt/llmlang:${PATH}"

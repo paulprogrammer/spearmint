@@ -30,12 +30,31 @@ First `/api/v2` domain microservice implemented in `llmlang`, conforming to [ten
 | `OIDC_ISSUER` | OIDC mode | Authentik OIDC issuer URL for Bearer JWT verification |
 | `OIDC_AUDIENCE` | OIDC mode | Expected OIDC audience (`client_id`) |
 
-## Local Compilation Check
+## Local Compilation & Linking (llmlang v0.6.2+)
 
-Compile to native ELF object (no host `libpq-dev` required):
+With `llmlang` v0.6.2+, the GitHub release tarball bundles the prebuilt runtime (`libllm_rt.a`, `libllm_components.a`) and `lib/*.llmi` interfaces, and `pg`/`fetch` are pure Rust over OpenSSL 3 — no `cargo`, `rust`, `libpq-dev`, or `libcurl-dev` required.
+
+Compile to native ELF object:
 
 ```bash
 /path/to/llmlang/llm-clang -c -I /path/to/llmlang/lib services/tenancy/tenancy.llm -o services/tenancy/bin/tenancy.o
 ```
 
-Full native link requires `libpq-dev` and `libssl-dev` (via `pkg-config --exists libpq`) or the multi-stage [Dockerfile](Dockerfile).
+Full native link (requires OpenSSL 3 dev headers and `clang`):
+
+```bash
+/path/to/llmlang/llm-clang -I /path/to/llmlang/lib services/tenancy/tenancy.llm -o services/tenancy/bin/spearmint-tenancy
+```
+
+Sanitizer build (ASan + LeakSanitizer + UBSan; requires a source checkout of `llmlang` to build sanitized runtime objects):
+
+```bash
+/path/to/llmlang/llm-clang --sanitize -I /path/to/llmlang/lib services/tenancy/tenancy.llm -o services/tenancy/bin/spearmint-tenancy-san
+```
+
+For minimal distroless container images (~7 shared libraries: OpenSSL + libc), build the self-contained builder image (fetches the prebuilt `llmlang` `v0.6.3` GitHub release from `paulprogrammer/llmlang`) and then build the service image via [Dockerfile](Dockerfile):
+
+```bash
+podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:0.6.3 .
+podman build --platform linux/amd64 -f services/tenancy/Dockerfile -t localhost/spearmint-tenancy:0.1.4 .
+```
