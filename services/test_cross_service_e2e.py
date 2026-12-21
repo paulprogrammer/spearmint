@@ -33,6 +33,7 @@ IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:
 TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.5")
 STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.2")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.0")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.0")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 GCS_IMAGE = os.environ.get("GCS_IMAGE", "docker.io/fsouza/fake-gcs-server:latest")
 
@@ -267,6 +268,39 @@ CREATE TABLE "Notes" (
   "Favourited" BOOLEAN NOT NULL DEFAULT false,
   "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE
 );
+CREATE TABLE "EmailQueue" (
+  "id" TEXT PRIMARY KEY,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "name" TEXT NOT NULL,
+  "username" TEXT NOT NULL DEFAULT '',
+  "password" TEXT,
+  "hostname" TEXT NOT NULL DEFAULT '',
+  "tls" BOOLEAN NOT NULL DEFAULT true,
+  "active" BOOLEAN NOT NULL DEFAULT true,
+  "teams" JSONB,
+  "serviceType" TEXT NOT NULL DEFAULT 'imap'
+);
+CREATE TABLE "Webhooks" (
+  "id" TEXT PRIMARY KEY,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "name" TEXT NOT NULL,
+  "url" TEXT NOT NULL,
+  "type" TEXT NOT NULL,
+  "active" BOOLEAN NOT NULL DEFAULT true,
+  "secret" TEXT,
+  "createdBy" TEXT NOT NULL
+);
+CREATE TABLE "notifications" (
+  "id" TEXT PRIMARY KEY,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "read" BOOLEAN NOT NULL DEFAULT false,
+  "text" TEXT NOT NULL,
+  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
+  "ticketId" TEXT
+);
 
 INSERT INTO "User" ("id", "name", "email", "isAdmin", "external_user", "firstLogin") VALUES
   ('u-staff', 'Support Staff', 'staff@barefootcoders.com', false, false, false);
@@ -480,15 +514,31 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
             ).strip()
         )
 
+        # 7. Integrations service
+        cls.int_port = free_port()
+        cls.containers.append(
+            subprocess.check_output(
+                [
+                    "podman", "run", "-d", "--rm", "--network", "host",
+                    *common_auth_env,
+                    "-e", f"INTEGRATIONS_PORT={cls.int_port}",
+                    INTEGRATIONS_IMAGE,
+                ],
+                text=True,
+            ).strip()
+        )
+
         wait_tcp("127.0.0.1", cls.id_port)
         wait_tcp("127.0.0.1", cls.ten_port)
         wait_tcp("127.0.0.1", cls.st_port)
         wait_tcp("127.0.0.1", cls.kb_port)
+        wait_tcp("127.0.0.1", cls.int_port)
 
         cls.id_base = f"http://127.0.0.1:{cls.id_port}"
         cls.ten_base = f"http://127.0.0.1:{cls.ten_port}"
         cls.st_base = f"http://127.0.0.1:{cls.st_port}"
         cls.kb_base = f"http://127.0.0.1:{cls.kb_port}"
+        cls.int_base = f"http://127.0.0.1:{cls.int_port}"
 
     @classmethod
     def tearDownClass(cls):
@@ -529,6 +579,9 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
             f"{self.st_base}/api/v2/storage/tickets/t-any/files",
             f"{self.kb_base}/api/v2/knowledge/articles",
             f"{self.kb_base}/api/v2/knowledge/notebooks",
+            f"{self.int_base}/api/v2/integrations/email-sources",
+            f"{self.int_base}/api/v2/integrations/webhooks",
+            f"{self.int_base}/api/v2/integrations/notifications",
         ]
         bad_headers = [
             ("missing", {}),
@@ -724,6 +777,27 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/public/articles/sso-troubleshooting")[0], 200)
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/articles/{art_id}", method="DELETE", headers=hdr_staff)[0], 403)
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/articles/{art_id}", method="DELETE", headers=hdr_admin)[0], 204)
+
+        # 11. Integrations service: admin-only email sources & webhooks, plus per-user isolated notifications
+        self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/email-sources", headers=hdr_staff)[0], 403)
+        self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/webhooks", headers=hdr_alice)[0], 403)
+        st, _, body = http_req(
+            f"{self.int_base}/api/v2/integrations/email-sources",
+            method="POST",
+            headers={**hdr_admin, "Content-Type": "application/json"},
+            data=json.dumps({"name": "Acme Support Mail", "provider": "gmail_api", "defaultBusinessUnitId": bu_acme}).encode(),
+        )
+        self.assertEqual(st, 201)
+        src_id = json.loads(body)["id"]
+        self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/email-sources/{src_id}/poll", method="POST", headers=hdr_admin)[0], 202)
+
+        alice_uid = self.psql("SELECT \"id\" FROM \"User\" WHERE email = 'alice@acme.com'")
+        self.psql(f"INSERT INTO \"notifications\" (\"id\", \"text\", \"read\", \"userId\", \"ticketId\") VALUES ('n-xsvc-1', 'Your Acme ticket was updated', false, '{alice_uid}', 't-acme');")
+        # Cross-user Bob gets 404 trying to mark Alice's notification read; Alice sees unreadCount=1 -> 204 -> unreadCount=0
+        self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/notifications/n-xsvc-1/read", method="POST", headers=hdr_bob)[0], 404)
+        self.assertEqual(json.loads(http_req(f"{self.int_base}/api/v2/integrations/notifications", headers=hdr_alice)[2])["unreadCount"], 1)
+        self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/notifications/n-xsvc-1/read", method="POST", headers=hdr_alice)[0], 204)
+        self.assertEqual(json.loads(http_req(f"{self.int_base}/api/v2/integrations/notifications", headers=hdr_alice)[2])["unreadCount"], 0)
 
 
 if __name__ == "__main__":
