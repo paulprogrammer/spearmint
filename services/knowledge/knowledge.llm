@@ -1,0 +1,427 @@
+// Spearmint Knowledge Domain Service (/api/v2/knowledge)
+// Contract: packages/contracts/v2/domains/knowledge.yaml
+//
+// Uses llmlang v0.7.0 features:
+//   - Route guards (M "guard" "auth_user" + M "guard" "require_role:staff|admin"), typed ctx_str/set_ctx_str, set_guard_deny
+//   - Mandatory static types across shapes, params (handle), and return types
+//   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)
+//   - Row-oriented JSON serialization (jpo/jpa) + :json raw fields on ArticleDto and PersonalNoteDto
+
+I http reply
+I http body
+I http set_ctx_str
+I http set_ctx_int
+I http ctx_str
+I http set_guard_deny
+I bytes to_str
+I jose verify_iap
+I jose verify
+I jose claim
+I pg enabled
+I db connect
+I db query
+I db exec
+I err code
+I err msg
+I err fail
+
+// Typed shapes (no identifier may start with reserved single-letter tokens N G S M X L I)
+# DummyParam val:int
+# EmailParam email:str
+# KeyParam id:str
+# KeyBodyParam id:str payload:str
+# AuthorBodyParam author:str payload:str
+# ProblemDetails type:str title:str status:int detail:str code:str
+# CallerRow uid:str uname:str is_admin:int is_ext:int
+# PingRow ok:int
+# TextRow id:str
+# ArticleDto id:str title:str slug:str body:str published:bool tags:json createdAt:str updatedAt:str
+# PersonalNoteDto id:str title:str note:str favourited:bool createdAt:str updatedAt:str
+
+// --- Helpers & RFC 9457 Problem Details ---
+
+: str_eq:int a:str b:str
+    ? = sl $ a sl $ b
+        ? = sf $ a $ b 0
+            1
+            0
+        0
+
+: problem:int req:handle status:int title:str code:str detail:str
+    L pd N ProblemDetails 1
+    . S $ pd type 0 sc "https://spearmint.barefootcoders.com/errors/" $ code
+    . S $ pd title 0 $ title
+    . S $ pd status 0 $ status
+    . S $ pd detail 0 $ detail
+    . S $ pd code 0 $ code
+    @4 reply > req $ status "Content-Type: application/problem+json" jpo $ pd 0
+
+: deny_err:int req:handle
+    L c @0 code
+    L raw_m @0 msg
+    L m ? = sl $ raw_m 0 "Request denied." $ raw_m
+    ? = $ c 409
+        @5 problem > req 409 "Conflict" "conflict" $ m
+        ? = $ c 400
+            @5 problem > req 400 "Bad Request" "bad_request" $ m
+            ? = $ c 401
+                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+                ? = $ c 403
+                    @5 problem > req 403 "Forbidden" "forbidden" $ m
+                    ? = $ c 404
+                        @5 problem > req 404 "Not Found" "not_found" $ m
+                        ? = $ c 503
+                            @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+                            ? = $ c 504
+                                @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
+                                @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+
+// --- Stacked Route Guards (IAP or OIDC Bearer -> Postgres User RBAC) ---
+
+: auth_user:int req:handle
+    L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+    ? gt sl $ iap_hdr 0
+        L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+        ? = $ c1 0
+            0
+            @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
+        L auth_hdr hdr $ req "authorization"
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+            ? = $ c2 0
+                0
+                @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
+            @2 fail 401 "Valid IAP or OIDC Bearer token required."
+
+: require_role:int req:handle wanted:str
+    L email @2 ctx_str $ req "email"
+    ? = $ email 0
+        @2 fail 401 "Authentication required."
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            0
+            L p N EmailParam 1
+            . S $ p email 0 $ email
+            L rows @4 query $ db """
+                SELECT
+                  "id" AS uid, "name" AS uname,
+                  CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
+                  CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
+                FROM "User"
+                WHERE lower("email") = lower(:email)
+                LIMIT 1
+            """ "CallerRow" $ p
+            ? = $ rows 0
+                0
+                ? = sl $ rows 0
+                    @2 fail 403 "User not provisioned."
+                    L uid sc "" G $ rows uid 0
+                    L uname sc "" G $ rows uname 0
+                    L is_admin G $ rows is_admin 0
+                    L is_ext G $ rows is_ext 0
+                    . @3 set_ctx_str $ req "user_id" $ uid
+                    . @3 set_ctx_str $ req "user_name" $ uname
+                    . @3 set_ctx_int $ req "is_admin" $ is_admin
+                    . @3 set_ctx_int $ req "is_ext" $ is_ext
+                    ? = $ is_ext 1
+                        @2 fail 403 "Internal staff access required."
+                        ? @2 str_eq $ wanted "admin"
+                            ? = $ is_admin 1
+                                1
+                                @2 fail 403 "Admin access required."
+                            1
+
+// --- Tripartite Health & Readiness Probes (public) ---
+
+: h_livez:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
+
+: h_shallow:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"shallow"}"""
+
+: probe_db:int req:handle check_name:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "PingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
+            @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
+
+: h_readyz:int req:handle
+    @2 probe_db > req "readiness"
+
+: h_deep:int req:handle
+    @2 probe_db > req "deep"
+
+// --- Shared Typed Projection Queries ---
+
+: query_article:ArticleDto db:handle aid:str
+    L p N KeyParam 1
+    . S $ p id 0 $ aid
+    @4 query $ db """
+        SELECT
+          k."id", k."title", k."slug", k."content" AS body,
+          k."public" AS published,
+          COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+          to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "knowledgeBase" k
+        WHERE k."id" = :id
+    """ "ArticleDto" $ p
+
+// --- Public Knowledge Base Handlers (unauthenticated, published=true ONLY) ---
+
+: h_list_public_articles:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT
+              k."id", k."title", k."slug", k."content" AS body,
+              k."public" AS published,
+              COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+              to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            FROM "knowledgeBase" k
+            WHERE k."public" = true AND :val = 1
+            ORDER BY k."updatedAt" DESC
+        """ "ArticleDto" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+            @4 reply > req 200 "Content-Type: application/json" $ body
+
+: h_get_public_article:int req:handle slug:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyParam 1
+        . S $ p id 0 $ slug
+        L rows @4 query $ db """
+            SELECT
+              k."id", k."title", k."slug", k."content" AS body,
+              k."public" AS published,
+              COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+              to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            FROM "knowledgeBase" k
+            WHERE k."slug" = :id AND k."public" = true
+            LIMIT 1
+        """ "ArticleDto" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            ? = sl $ rows 0
+                @5 problem > req 404 "Not Found" "article_not_found" "Published article not found."
+                @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+// --- Staff Article Authoring Handlers ---
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_list_staff_articles:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT
+              k."id", k."title", k."slug", k."content" AS body,
+              k."public" AS published,
+              COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+              to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            FROM "knowledgeBase" k
+            WHERE :val = 1
+            ORDER BY k."updatedAt" DESC
+        """ "ArticleDto" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+            @4 reply > req 200 "Content-Type: application/json" $ body
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_create_article:int req:handle
+    L uname @2 ctx_str $ req "user_name"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N AuthorBodyParam 1
+            . S $ p author 0 $ uname
+            . S $ p payload 0 $ bstr
+            L created @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                INSERT INTO "knowledgeBase" ("id", "createdAt", "updatedAt", "title", "slug", "content", "tags", "author", "public")
+                SELECT
+                  gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                  trim(j.d->>'title'),
+                  COALESCE(
+                    NULLIF(trim(j.d->>'slug'), ''),
+                    trim(both '-' from regexp_replace(lower(trim(j.d->>'title')), '[^a-z0-9]+', '-', 'g'))
+                  ),
+                  j.d->>'body',
+                  CASE WHEN jsonb_typeof(j.d->'tags') = 'array'
+                    THEN ARRAY(SELECT elem FROM jsonb_array_elements_text(j.d->'tags') AS elem)
+                    ELSE ARRAY[]::text[]
+                  END,
+                  :author,
+                  COALESCE((j.d->>'published')::boolean, false)
+                FROM j
+                WHERE length(trim(COALESCE(j.d->>'title', ''))) > 0
+                  AND jsonb_exists(j.d, 'body')
+                  AND jsonb_typeof(j.d->'body') = 'string'
+                RETURNING "id"
+            """ "TextRow" $ p
+            ? = $ created 0
+                @1 deny_err > req
+                ? = sl $ created 0
+                    @5 problem > req 400 "Bad Request" "missing_required_fields" "Both title and body are required."
+                    L full @2 query_article $ db G $ created id 0
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_update_article:int req:handle aid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ aid
+            . S $ p payload 0 $ bstr
+            L n @3 exec $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                UPDATE "knowledgeBase" k SET
+                  "title" = CASE WHEN jsonb_exists(j.d, 'title') AND length(trim(COALESCE(j.d->>'title', ''))) > 0 THEN trim(j.d->>'title') ELSE k."title" END,
+                  "slug" = CASE WHEN jsonb_exists(j.d, 'slug') AND length(trim(COALESCE(j.d->>'slug', ''))) > 0 THEN trim(j.d->>'slug') ELSE k."slug" END,
+                  "content" = CASE WHEN jsonb_exists(j.d, 'body') AND jsonb_typeof(j.d->'body') = 'string' THEN j.d->>'body' ELSE k."content" END,
+                  "public" = CASE WHEN jsonb_exists(j.d, 'published') THEN (j.d->>'published')::boolean ELSE k."public" END,
+                  "tags" = CASE WHEN jsonb_exists(j.d, 'tags') AND jsonb_typeof(j.d->'tags') = 'array' THEN ARRAY(SELECT elem FROM jsonb_array_elements_text(j.d->'tags') AS elem) ELSE k."tags" END,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                FROM j
+                WHERE k."id" = :id
+            """ $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                ? = $ n 0
+                    @5 problem > req 404 "Not Found" "article_not_found" "Article not found."
+                    L full @2 query_article $ db $ aid
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_delete_article:int req:handle aid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyParam 1
+        . S $ p id 0 $ aid
+        L n @3 exec $ db """DELETE FROM "knowledgeBase" WHERE "id" = :id""" $ p
+        ? lt $ n 0
+            @1 deny_err > req
+            ? = $ n 0
+                @5 problem > req 404 "Not Found" "article_not_found" "Article not found."
+                @4 reply > req 204 "" ""
+
+// --- Staff Notebooks Handlers (strictly scoped to caller's userId) ---
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_list_notebooks:int req:handle
+    L uid @2 ctx_str $ req "user_id"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyParam 1
+        . S $ p id 0 $ uid
+        L rows @4 query $ db """
+            SELECT
+              n."id", n."title", n."note",
+              n."Favourited" AS favourited,
+              to_char(n."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(n."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            FROM "Notes" n
+            WHERE n."userId" = :id
+            ORDER BY n."updatedAt" DESC
+        """ "PersonalNoteDto" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_create_notebook:int req:handle
+    L uid @2 ctx_str $ req "user_id"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ uid
+            . S $ p payload 0 $ bstr
+            L rows @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                INSERT INTO "Notes" ("id", "createdAt", "updatedAt", "title", "note", "Favourited", "userId")
+                SELECT
+                  gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                  trim(j.d->>'title'), j.d->>'note',
+                  COALESCE((j.d->>'favourited')::boolean, false), :id
+                FROM j
+                WHERE length(trim(COALESCE(j.d->>'title', ''))) > 0
+                  AND jsonb_exists(j.d, 'note')
+                  AND jsonb_typeof(j.d->'note') = 'string'
+                RETURNING
+                  "id", "title", "note", "Favourited" AS favourited,
+                  to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+                  to_char("updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            """ "PersonalNoteDto" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 400 "Bad Request" "missing_required_fields" "Both title and note are required."
+                    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+
+: h_fallback:int req:handle
+    @5 problem > req 404 "Not Found" "route_not_found" "No matching route in knowledge domain."
+
+: main:int
+    .
+        @1 set_guard_deny deny_err
+        .
+            rt env "KNOWLEDGE_PORT" 13
+                "GET" "/livez" h_livez
+                "GET" "/readyz" h_readyz
+                "GET" "/healthz" h_shallow
+                "GET" "/healthz/shallow" h_shallow
+                "GET" "/healthz/deep" h_deep
+                "GET" "/api/v2/knowledge/public/articles" h_list_public_articles
+                "GET" "/api/v2/knowledge/public/articles/:slug" h_get_public_article
+                "GET" "/api/v2/knowledge/articles" h_list_staff_articles
+                "POST" "/api/v2/knowledge/articles" h_create_article
+                "PATCH" "/api/v2/knowledge/articles/:aid" h_update_article
+                "DELETE" "/api/v2/knowledge/articles/:aid" h_delete_article
+                "GET" "/api/v2/knowledge/notebooks" h_list_notebooks
+                "POST" "/api/v2/knowledge/notebooks" h_create_notebook
+                h_fallback
+            0
