@@ -1,0 +1,802 @@
+// Spearmint Tickets Domain Service (/api/v2/tickets)
+// Contract: packages/contracts/v2/domains/tickets.yaml
+//
+// Uses llmlang v0.7.0 features:
+//   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff|admin"), typed ctx_{str,int}, set_guard_deny
+//   - Mandatory static types across shapes, params (handle), and return types
+//   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)
+//   - Row-oriented JSON serialization (jpo/jpa) + :json raw fields for strictly segregated Staff vs Portal DTOs
+//   - Cross-tenant isolation (404 across tenants to prevent existence leaks, 403 intra-tenant different BU)
+
+I http reply
+I http body
+I http set_ctx_str
+I http set_ctx_int
+I http ctx_str
+I http ctx_int
+I http set_guard_deny
+I bytes to_str
+I jose verify_iap
+I jose verify
+I jose claim
+I pg enabled
+I db connect
+I db query
+I db exec
+I err code
+I err msg
+I err fail
+
+// Typed shapes (no identifier may start with reserved single-letter tokens N G S M X L I)
+# DummyParam val:int
+# EmailParam email:str
+# KeyParam id:str
+# BodyParam payload:str
+# KeyBodyParam id:str payload:str
+# PortalListParam uid:str email:str is_ext:int is_admin:int
+# AccessParam tid:str uid:str email:str is_ext:int is_admin:int
+# PortalCreateParam uid:str email:str uname:str payload:str
+# CommentParam tid:str uid:str payload:str
+# ProblemDetails type:str title:str status:int detail:str code:str
+# CallerRow uid:str uname:str is_admin:int is_ext:int
+# AccessRow allowed:int
+# PingRow ok:int
+# TextRow id:str
+# PortalCreateRow code_num:int id:str
+# TicketMetrics open:int closed:int unassigned:int
+# TimeEntryDto id:str ticketId:str userId:str title:str minutes:int createdAt:str
+# PortalCommentDto id:str text:str authorName:str createdAt:str
+# AdminCommentDto id:str text:str public:bool authorId:str authorName:str externalMessageId:str inReplyToMessageId:str createdAt:str
+# TicketDetail id:str number:int title:str detail:str priority:str isComplete:bool requesterName:str requesterEmail:str assignedToId:str assignedToName:str externalMessageId:str inReplyToMessageId:str businessUnit:json comments:json createdAt:str updatedAt:str
+# TicketSummary id:str number:int title:str detail:str priority:str isComplete:bool requesterName:str requesterEmail:str assignedToId:str assignedToName:str externalMessageId:str inReplyToMessageId:str businessUnit:json createdAt:str updatedAt:str
+# PortalTicketDto id:str number:int title:str detail:str priority:str isComplete:bool businessUnit:json comments:json createdAt:str updatedAt:str
+# PortalTicketSummary id:str number:int title:str detail:str priority:str isComplete:bool businessUnit:json createdAt:str updatedAt:str
+
+// --- Helpers & RFC 9457 Problem Details ---
+
+: str_eq:int a:str b:str
+    ? = sl $ a sl $ b
+        ? = sf $ a $ b 0
+            1
+            0
+        0
+
+: problem:int req:handle status:int title:str code:str detail:str
+    L pd N ProblemDetails 1
+    . S $ pd type 0 sc "https://spearmint.barefootcoders.com/errors/" $ code
+    . S $ pd title 0 $ title
+    . S $ pd status 0 $ status
+    . S $ pd detail 0 $ detail
+    . S $ pd code 0 $ code
+    @4 reply > req $ status "Content-Type: application/problem+json" jpo $ pd 0
+
+: deny_err:int req:handle
+    L c @0 code
+    L raw_m @0 msg
+    L m ? = sl $ raw_m 0 "Request denied." $ raw_m
+    ? = $ c 409
+        @5 problem > req 409 "Conflict" "conflict" $ m
+        ? = $ c 400
+            @5 problem > req 400 "Bad Request" "bad_request" $ m
+            ? = $ c 401
+                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+                ? = $ c 403
+                    @5 problem > req 403 "Forbidden" "forbidden" $ m
+                    ? = $ c 404
+                        @5 problem > req 404 "Not Found" "not_found" $ m
+                        ? = $ c 503
+                            @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+                            ? = $ c 504
+                                @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
+                                @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+
+// --- Stacked Route Guards (IAP or OIDC Bearer -> Postgres User RBAC) ---
+
+: auth_user:int req:handle
+    L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+    ? gt sl $ iap_hdr 0
+        L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+        ? = $ c1 0
+            0
+            @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
+        L auth_hdr hdr $ req "authorization"
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+            ? = $ c2 0
+                0
+                @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
+            @2 fail 401 "Valid IAP or OIDC Bearer token required."
+
+: require_role:int req:handle wanted:str
+    L email @2 ctx_str $ req "email"
+    ? = $ email 0
+        @2 fail 401 "Authentication required."
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            0
+            L p N EmailParam 1
+            . S $ p email 0 $ email
+            L rows @4 query $ db """
+                SELECT
+                  "id" AS uid, "name" AS uname,
+                  CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
+                  CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
+                FROM "User"
+                WHERE lower("email") = lower(:email)
+                LIMIT 1
+            """ "CallerRow" $ p
+            ? = $ rows 0
+                0
+                ? = sl $ rows 0
+                    @2 fail 403 "User not provisioned."
+                    L uid sc "" G $ rows uid 0
+                    L uname sc "" G $ rows uname 0
+                    L is_admin G $ rows is_admin 0
+                    L is_ext G $ rows is_ext 0
+                    . @3 set_ctx_str $ req "user_id" $ uid
+                    . @3 set_ctx_str $ req "user_name" $ uname
+                    . @3 set_ctx_int $ req "is_admin" $ is_admin
+                    . @3 set_ctx_int $ req "is_ext" $ is_ext
+                    ? @2 str_eq $ wanted "portal"
+                        1
+                        ? = $ is_ext 1
+                            @2 fail 403 "Internal staff access required."
+                            ? @2 str_eq $ wanted "admin"
+                                ? = $ is_admin 1
+                                    1
+                                    @2 fail 403 "Admin access required."
+                                1
+
+// --- Ticket Access Check (cross-tenant -> -1/404, same-tenant different-BU -> 0/403, allowed -> 1) ---
+
+: check_ticket_access:int db:handle tid:str uid:str email:str is_ext:int is_admin:int
+    L p N AccessParam 1
+    . S $ p tid 0 $ tid
+    . S $ p uid 0 $ uid
+    . S $ p email 0 $ email
+    . S $ p is_ext 0 $ is_ext
+    . S $ p is_admin 0 $ is_admin
+    L rows @4 query $ db """
+        SELECT CASE
+          WHEN NOT EXISTS (SELECT 1 FROM "Ticket" WHERE "id" = :tid) THEN -1
+          WHEN :is_ext = 0 OR :is_admin = 1 THEN 1
+          WHEN EXISTS (
+            SELECT 1 FROM "Ticket" t
+            WHERE t."id" = :tid AND (
+              (t."businessUnitId" IS NOT NULL AND EXISTS (
+                SELECT 1 FROM "UserBusinessUnit" ubu
+                JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                JOIN "Client" c ON c."id" = b."clientId"
+                WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
+                  AND b."active" = true AND c."active" = true
+              ))
+              OR (lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
+                SELECT 1 FROM "UserBusinessUnit" ubu
+                JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                JOIN "Client" c ON c."id" = b."clientId"
+                WHERE ubu."userId" = :uid AND b."active" = true AND c."active" = true
+              ))
+            )
+          ) THEN 1
+          WHEN EXISTS (
+            SELECT 1 FROM "Ticket" t
+            JOIN "BusinessUnit" tb ON tb."id" = t."businessUnitId"
+            JOIN "BusinessUnit" ub ON ub."clientId" = tb."clientId" AND ub."active" = true
+            JOIN "Client" c ON c."id" = ub."clientId" AND c."active" = true
+            JOIN "UserBusinessUnit" ubu ON ubu."businessUnitId" = ub."id" AND ubu."userId" = :uid
+            WHERE t."id" = :tid
+          ) THEN 0
+          ELSE -1
+        END AS allowed
+    """ "AccessRow" $ p
+    ? = $ rows 0
+        -2
+        G $ rows allowed 0
+
+// --- Tripartite Health & Readiness Probes (public) ---
+
+: h_livez:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
+
+: h_shallow:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"shallow"}"""
+
+: probe_db:int req:handle check_name:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "PingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
+            @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
+
+: h_readyz:int req:handle
+    @2 probe_db > req "readiness"
+
+: h_deep:int req:handle
+    @2 probe_db > req "deep"
+
+// --- Shared Typed Projection Queries ---
+
+: query_staff_ticket:TicketDetail db:handle tid:str
+    L p N KeyParam 1
+    . S $ p id 0 $ tid
+    @4 query $ db """
+        SELECT
+          t."id", t."Number" AS number, t."title", t."detail",
+          CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+          t."isComplete", t."name" AS "requesterName", t."email" AS "requesterEmail",
+          t."userId" AS "assignedToId", au."name" AS "assignedToName",
+          t."linked"->>'externalMessageId' AS "externalMessageId",
+          t."linked"->>'inReplyToMessageId' AS "inReplyToMessageId",
+          CASE WHEN b."id" IS NOT NULL
+            THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+            ELSE null
+          END AS "businessUnit",
+          COALESCE((
+            SELECT json_agg(json_build_object(
+              'id', cm."id", 'text', cm."text", 'public', cm."public",
+              'authorId', COALESCE(cm."userId", ''), 'authorName', COALESCE(cu."name", 'System'),
+              'externalMessageId', null, 'inReplyToMessageId', null,
+              'createdAt', to_char(cm."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            ) ORDER BY cm."createdAt" ASC)
+            FROM "Comment" cm LEFT JOIN "User" cu ON cu."id" = cm."userId"
+            WHERE cm."ticketId" = t."id"
+          ), '[]'::json)::text AS "comments",
+          to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "Ticket" t
+        LEFT JOIN "User" au ON au."id" = t."userId"
+        LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+        LEFT JOIN "Client" c ON c."id" = b."clientId"
+        WHERE t."id" = :id
+    """ "TicketDetail" $ p
+
+: query_portal_ticket:PortalTicketDto db:handle tid:str
+    L p N KeyParam 1
+    . S $ p id 0 $ tid
+    @4 query $ db """
+        SELECT
+          t."id", t."Number" AS number, t."title", t."detail",
+          CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+          t."isComplete",
+          CASE WHEN b."id" IS NOT NULL
+            THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+            ELSE null
+          END AS "businessUnit",
+          COALESCE((
+            SELECT json_agg(json_build_object(
+              'id', cm."id", 'text', cm."text",
+              'authorName', COALESCE(cu."name", 'Support'),
+              'createdAt', to_char(cm."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            ) ORDER BY cm."createdAt" ASC)
+            FROM "Comment" cm LEFT JOIN "User" cu ON cu."id" = cm."userId"
+            WHERE cm."ticketId" = t."id" AND cm."public" = true
+          ), '[]'::json)::text AS "comments",
+          to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "Ticket" t
+        LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+        LEFT JOIN "Client" c ON c."id" = b."clientId"
+        WHERE t."id" = :id
+    """ "PortalTicketDto" $ p
+
+// --- Staff Ticket Handlers ---
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_list_staff_tickets:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT
+              t."id", t."Number" AS number, t."title", t."detail",
+              CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+              t."isComplete", t."name" AS "requesterName", t."email" AS "requesterEmail",
+              t."userId" AS "assignedToId", au."name" AS "assignedToName",
+              t."linked"->>'externalMessageId' AS "externalMessageId",
+              t."linked"->>'inReplyToMessageId' AS "inReplyToMessageId",
+              CASE WHEN b."id" IS NOT NULL
+                THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                ELSE null
+              END AS "businessUnit",
+              to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            FROM "Ticket" t
+            LEFT JOIN "User" au ON au."id" = t."userId"
+            LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+            LEFT JOIN "Client" c ON c."id" = b."clientId"
+            WHERE :val = 1
+            ORDER BY t."createdAt" DESC
+        """ "TicketSummary" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+            @4 reply > req 200 "Content-Type: application/json" $ body
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_create_staff_ticket:int req:handle
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N BodyParam 1
+            . S $ p payload 0 $ bstr
+            L created @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                bu AS (
+                  SELECT b."id", b."clientId" FROM "BusinessUnit" b, j
+                  WHERE b."id" = NULLIF(trim(j.d->>'businessUnitId'), '') LIMIT 1
+                )
+                INSERT INTO "Ticket" (
+                  "id", "title", "detail", "priority", "isComplete", "fromImap",
+                  "name", "email", "userId", "businessUnitId", "clientId", "linked",
+                  "createdAt", "updatedAt"
+                )
+                SELECT
+                  gen_random_uuid()::text, trim(j.d->>'title'), NULLIF(j.d->>'detail', ''),
+                  CASE WHEN lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE 'normal' END,
+                  false, false,
+                  NULLIF(trim(j.d->>'requesterName'), ''), NULLIF(trim(j.d->>'requesterEmail'), ''),
+                  NULLIF(trim(j.d->>'assignedToId'), ''),
+                  (SELECT "id" FROM bu), (SELECT "clientId" FROM bu),
+                  CASE WHEN NULLIF(trim(j.d->>'externalMessageId'), '') IS NOT NULL OR NULLIF(trim(j.d->>'inReplyToMessageId'), '') IS NOT NULL
+                    THEN jsonb_strip_nulls(jsonb_build_object(
+                      'externalMessageId', NULLIF(trim(j.d->>'externalMessageId'), ''),
+                      'inReplyToMessageId', NULLIF(trim(j.d->>'inReplyToMessageId'), '')
+                    ))
+                    ELSE null
+                  END,
+                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                FROM j
+                WHERE length(trim(COALESCE(j.d->>'title', ''))) > 0
+                RETURNING "id"
+            """ "TextRow" $ p
+            ? = $ created 0
+                @1 deny_err > req
+                ? = sl $ created 0
+                    @5 problem > req 400 "Bad Request" "missing_title" "Ticket title is required."
+                    L full @2 query_staff_ticket $ db G $ created id 0
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_metrics:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT
+              (SELECT count(*)::int FROM "Ticket" WHERE "isComplete" = false) AS open,
+              (SELECT count(*)::int FROM "Ticket" WHERE "isComplete" = true) AS closed,
+              (SELECT count(*)::int FROM "Ticket" WHERE "isComplete" = false AND "userId" IS NULL) AS unassigned
+            WHERE :val = 1
+        """ "TicketMetrics" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_by_message:int req:handle mid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyParam 1
+        . S $ p id 0 $ mid
+        L found @4 query $ db """SELECT "id" FROM "Ticket" WHERE "linked"->>'externalMessageId' = :id LIMIT 1""" "TextRow" $ p
+        ? = $ found 0
+            @1 deny_err > req
+            ? = sl $ found 0
+                @5 problem > req 404 "Not Found" "ticket_not_found" "No ticket found for that message ID."
+                L full @2 query_staff_ticket $ db G $ found id 0
+                ? = $ full 0
+                    @1 deny_err > req
+                    @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_get_staff_ticket:int req:handle tid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L rows @2 query_staff_ticket $ db $ tid
+        ? = $ rows 0
+            @1 deny_err > req
+            ? = sl $ rows 0
+                @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_update_staff_ticket:int req:handle tid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ tid
+            . S $ p payload 0 $ bstr
+            L n @3 exec $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                UPDATE "Ticket" t SET
+                  "title" = CASE WHEN jsonb_exists(j.d, 'title') AND length(trim(COALESCE(j.d->>'title', ''))) > 0 THEN trim(j.d->>'title') ELSE t."title" END,
+                  "detail" = CASE WHEN jsonb_exists(j.d, 'detail') THEN j.d->>'detail' ELSE t."detail" END,
+                  "priority" = CASE WHEN jsonb_exists(j.d, 'priority') AND lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE t."priority" END,
+                  "isComplete" = CASE WHEN jsonb_exists(j.d, 'isComplete') THEN (j.d->>'isComplete')::boolean ELSE t."isComplete" END,
+                  "userId" = CASE WHEN jsonb_exists(j.d, 'assignedToId') THEN NULLIF(trim(COALESCE(j.d->>'assignedToId', '')), '') ELSE t."userId" END,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                FROM j
+                WHERE t."id" = :id
+            """ $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                ? = $ n 0
+                    @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                    L full @2 query_staff_ticket $ db $ tid
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_delete_staff_ticket:int req:handle tid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyParam 1
+        . S $ p id 0 $ tid
+        L n @3 exec $ db """DELETE FROM "Ticket" WHERE "id" = :id""" $ p
+        ? lt $ n 0
+            @1 deny_err > req
+            ? = $ n 0
+                @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                @4 reply > req 204 "" ""
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_transfer_bu:int req:handle tid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ tid
+            . S $ p payload 0 $ bstr
+            L n @3 exec $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                target AS (
+                  SELECT
+                    CASE WHEN j.d->>'businessUnitId' IS NULL THEN null ELSE (SELECT b."id" FROM "BusinessUnit" b WHERE b."id" = j.d->>'businessUnitId' LIMIT 1) END AS bu_id,
+                    CASE WHEN j.d->>'businessUnitId' IS NULL THEN null ELSE (SELECT b."clientId" FROM "BusinessUnit" b WHERE b."id" = j.d->>'businessUnitId' LIMIT 1) END AS client_id,
+                    (j.d->>'businessUnitId' IS NULL OR EXISTS (SELECT 1 FROM "BusinessUnit" b WHERE b."id" = j.d->>'businessUnitId')) AS bu_valid
+                  FROM j
+                )
+                UPDATE "Ticket" t SET
+                  "businessUnitId" = target.bu_id,
+                  "clientId" = target.client_id,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                FROM target
+                WHERE t."id" = :id AND target.bu_valid
+            """ $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                ? = $ n 0
+                    @5 problem > req 404 "Not Found" "ticket_or_bu_not_found" "Ticket or target Business Unit not found."
+                    L full @2 query_staff_ticket $ db $ tid
+                    ? = $ full 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_create_staff_comment:int req:handle tid:str
+    L uid @2 ctx_str $ req "user_id"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N CommentParam 1
+            . S $ p tid 0 $ tid
+            . S $ p uid 0 $ uid
+            . S $ p payload 0 $ bstr
+            L rows @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                t_ok AS (SELECT "id" FROM "Ticket" WHERE "id" = :tid),
+                ins AS (
+                  INSERT INTO "Comment" ("id", "createdAt", "text", "public", "reply", "userId", "ticketId")
+                  SELECT gen_random_uuid()::text, CURRENT_TIMESTAMP, trim(j.d->>'text'),
+                         COALESCE((j.d->>'public')::boolean, true), false, :uid, t_ok."id"
+                  FROM j, t_ok
+                  WHERE length(trim(COALESCE(j.d->>'text', ''))) > 0
+                  RETURNING "id", "text", "public", "userId", "createdAt"
+                )
+                SELECT
+                  ins."id", ins."text", ins."public",
+                  COALESCE(ins."userId", '') AS "authorId",
+                  COALESCE(u."name", 'Support') AS "authorName",
+                  NULLIF(trim(j.d->>'externalMessageId'), '') AS "externalMessageId",
+                  NULLIF(trim(j.d->>'inReplyToMessageId'), '') AS "inReplyToMessageId",
+                  to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+                FROM ins
+                LEFT JOIN "User" u ON u."id" = ins."userId", j
+            """ "AdminCommentDto" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 404 "Not Found" "ticket_or_text_invalid" "Ticket not found or comment text missing."
+                    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+
+M "guard" "auth_user"
+M "guard" "require_role:staff"
+: h_log_time:int req:handle tid:str
+    L uid @2 ctx_str $ req "user_id"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N CommentParam 1
+            . S $ p tid 0 $ tid
+            . S $ p uid 0 $ uid
+            . S $ p payload 0 $ bstr
+            L rows @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                t_ok AS (SELECT "id", "clientId" FROM "Ticket" WHERE "id" = :tid)
+                INSERT INTO "TimeTracking" ("id", "createdAt", "updatedAt", "title", "time", "userId", "clientId", "ticketId")
+                SELECT gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                       COALESCE(NULLIF(trim(j.d->>'title'), ''), 'Work logged'),
+                       (j.d->>'minutes')::int, :uid, t_ok."clientId", t_ok."id"
+                FROM j, t_ok
+                WHERE (j.d->>'minutes') ~ '^[0-9]+$' AND (j.d->>'minutes')::int >= 1
+                RETURNING
+                  "id", "ticketId", "userId", "title", "time" AS minutes,
+                  to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+            """ "TimeEntryDto" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 400 "Bad Request" "invalid_time_entry" "Ticket not found or minutes must be >= 1."
+                    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+
+// --- Portal Ticket Handlers (BU-scoped, public comments only, cross-tenant 404 / intra-tenant 403) ---
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_list_portal_tickets:int req:handle
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L is_ext @2 ctx_int $ req "is_ext"
+    L is_admin @2 ctx_int $ req "is_admin"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N PortalListParam 1
+        . S $ p uid 0 $ uid
+        . S $ p email 0 $ email
+        . S $ p is_ext 0 $ is_ext
+        . S $ p is_admin 0 $ is_admin
+        L rows @4 query $ db """
+            SELECT
+              t."id", t."Number" AS number, t."title", t."detail",
+              CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+              t."isComplete",
+              CASE WHEN b."id" IS NOT NULL
+                THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                ELSE null
+              END AS "businessUnit",
+              to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+            FROM "Ticket" t
+            LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+            LEFT JOIN "Client" c ON c."id" = b."clientId"
+            WHERE (:is_ext = 0 OR :is_admin = 1)
+               OR (t."businessUnitId" IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM "UserBusinessUnit" ubu
+                    JOIN "BusinessUnit" ub ON ub."id" = ubu."businessUnitId"
+                    JOIN "Client" uc ON uc."id" = ub."clientId"
+                    WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
+                      AND ub."active" = true AND uc."active" = true
+                  ))
+               OR (lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
+                    SELECT 1 FROM "UserBusinessUnit" ubu
+                    JOIN "BusinessUnit" ub ON ub."id" = ubu."businessUnitId"
+                    JOIN "Client" uc ON uc."id" = ub."clientId"
+                    WHERE ubu."userId" = :uid AND ub."active" = true AND uc."active" = true
+                  ))
+            ORDER BY t."createdAt" DESC
+        """ "PortalTicketSummary" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+            @4 reply > req 200 "Content-Type: application/json" $ body
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_create_portal_ticket:int req:handle
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L uname @2 ctx_str $ req "user_name"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N PortalCreateParam 1
+            . S $ p uid 0 $ uid
+            . S $ p email 0 $ email
+            . S $ p uname 0 $ uname
+            . S $ p payload 0 $ bstr
+            L res @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                my_bus AS (
+                  SELECT b."id", b."clientId"
+                  FROM "UserBusinessUnit" ubu
+                  JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
+                  JOIN "Client" c ON c."id" = b."clientId"
+                  WHERE ubu."userId" = :uid AND b."active" = true AND c."active" = true
+                ),
+                req_bu AS (SELECT NULLIF(trim(j.d->>'businessUnitId'), '') AS bu_id FROM j),
+                resolved AS (
+                  SELECT CASE
+                    WHEN length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
+                    WHEN (SELECT count(*) FROM my_bus) = 0 THEN 403
+                    WHEN (SELECT bu_id FROM req_bu) IS NULL AND (SELECT count(*) FROM my_bus) > 1 THEN 400
+                    WHEN (SELECT bu_id FROM req_bu) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM my_bus WHERE "id" = (SELECT bu_id FROM req_bu))
+                      THEN CASE WHEN EXISTS (SELECT 1 FROM "BusinessUnit" tb WHERE tb."id" = (SELECT bu_id FROM req_bu) AND tb."clientId" IN (SELECT "clientId" FROM my_bus)) THEN 403 ELSE 404 END
+                    ELSE 201
+                  END AS code_num,
+                  COALESCE((SELECT bu_id FROM req_bu), (SELECT "id" FROM my_bus LIMIT 1)) AS bu_id
+                  FROM j
+                ),
+                target_bu AS (
+                  SELECT mb."id", mb."clientId" FROM my_bus mb, resolved r
+                  WHERE r.code_num = 201 AND mb."id" = r.bu_id LIMIT 1
+                ),
+                ins AS (
+                  INSERT INTO "Ticket" ("id", "title", "detail", "priority", "isComplete", "fromImap", "name", "email", "businessUnitId", "clientId", "createdAt", "updatedAt")
+                  SELECT gen_random_uuid()::text, trim(j.d->>'title'), NULLIF(j.d->>'detail', ''),
+                         CASE WHEN lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE 'normal' END,
+                         false, false, :uname, :email, tb."id", tb."clientId", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                  FROM j, target_bu tb
+                  RETURNING "id"
+                )
+                SELECT r.code_num, COALESCE((SELECT "id" FROM ins), '') AS id FROM resolved r
+            """ "PortalCreateRow" $ p
+            ? = $ res 0
+                @1 deny_err > req
+                L st_code G $ res code_num 0
+                ? = $ st_code 400
+                    @5 problem > req 400 "Bad Request" "invalid_portal_ticket" "Title is required, and businessUnitId is required when you belong to multiple Business Units."
+                    ? = $ st_code 403
+                        @5 problem > req 403 "Forbidden" "forbidden" "You do not have access to create tickets in that Business Unit."
+                        ? = $ st_code 404
+                            @5 problem > req 404 "Not Found" "business_unit_not_found" "Business Unit not found."
+                            L full @2 query_portal_ticket $ db G $ res id 0
+                            ? = $ full 0
+                                @1 deny_err > req
+                                @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_get_portal_ticket:int req:handle tid:str
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L is_ext @2 ctx_int $ req "is_ext"
+    L is_admin @2 ctx_int $ req "is_admin"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L acc @6 check_ticket_access $ db $ tid $ uid $ email $ is_ext $ is_admin
+        ? = $ acc -2
+            @1 deny_err > req
+            ? = $ acc -1
+                @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                ? = $ acc 0
+                    @5 problem > req 403 "Forbidden" "forbidden" "Access denied for this ticket."
+                    L rows @2 query_portal_ticket $ db $ tid
+                    ? = $ rows 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
+M "guard" "auth_user"
+M "guard" "require_role:portal"
+: h_create_portal_comment:int req:handle tid:str
+    L uid @2 ctx_str $ req "user_id"
+    L email @2 ctx_str $ req "email"
+    L is_ext @2 ctx_int $ req "is_ext"
+    L is_admin @2 ctx_int $ req "is_admin"
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L acc @6 check_ticket_access $ db $ tid $ uid $ email $ is_ext $ is_admin
+            ? = $ acc -2
+                @1 deny_err > req
+                ? = $ acc -1
+                    @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                    ? = $ acc 0
+                        @5 problem > req 403 "Forbidden" "forbidden" "Access denied for this ticket."
+                        L p N CommentParam 1
+                        . S $ p tid 0 $ tid
+                        . S $ p uid 0 $ uid
+                        . S $ p payload 0 $ bstr
+                        L rows @4 query $ db """
+                            WITH j AS (SELECT :payload::jsonb AS d),
+                            ins AS (
+                              INSERT INTO "Comment" ("id", "createdAt", "text", "public", "reply", "userId", "ticketId")
+                              SELECT gen_random_uuid()::text, CURRENT_TIMESTAMP, trim(j.d->>'text'), true, false, :uid, :tid
+                              FROM j WHERE length(trim(COALESCE(j.d->>'text', ''))) > 0
+                              RETURNING "id", "text", "userId", "createdAt"
+                            )
+                            SELECT
+                              ins."id", ins."text",
+                              COALESCE(u."name", 'User') AS "authorName",
+                              to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+                            FROM ins LEFT JOIN "User" u ON u."id" = ins."userId"
+                        """ "PortalCommentDto" $ p
+                        ? = $ rows 0
+                            @1 deny_err > req
+                            ? = sl $ rows 0
+                                @5 problem > req 400 "Bad Request" "missing_text" "Comment text is required."
+                                @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+
+: h_fallback:int req:handle
+    @5 problem > req 404 "Not Found" "route_not_found" "No matching route in tickets domain."
+
+: main:int
+    .
+        @1 set_guard_deny deny_err
+        .
+            rt env "TICKETS_PORT" 19
+                "GET" "/livez" h_livez
+                "GET" "/readyz" h_readyz
+                "GET" "/healthz" h_shallow
+                "GET" "/healthz/shallow" h_shallow
+                "GET" "/healthz/deep" h_deep
+                "GET" "/api/v2/tickets/metrics" h_metrics
+                "GET" "/api/v2/tickets/by-message/:mid" h_by_message
+                "GET" "/api/v2/tickets/portal" h_list_portal_tickets
+                "POST" "/api/v2/tickets/portal" h_create_portal_ticket
+                "GET" "/api/v2/tickets/portal/:tid" h_get_portal_ticket
+                "POST" "/api/v2/tickets/portal/:tid/comments" h_create_portal_comment
+                "GET" "/api/v2/tickets" h_list_staff_tickets
+                "POST" "/api/v2/tickets" h_create_staff_ticket
+                "GET" "/api/v2/tickets/:tid" h_get_staff_ticket
+                "PATCH" "/api/v2/tickets/:tid" h_update_staff_ticket
+                "DELETE" "/api/v2/tickets/:tid" h_delete_staff_ticket
+                "PUT" "/api/v2/tickets/:tid/business-unit" h_transfer_bu
+                "POST" "/api/v2/tickets/:tid/comments" h_create_staff_comment
+                "POST" "/api/v2/tickets/:tid/time-entries" h_log_time
+                h_fallback
+            0
