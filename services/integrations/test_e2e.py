@@ -23,7 +23,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
+IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.3")
+WORKER_TOKEN = "e2e-outbox-worker-secret"
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "int-iap-ec-1"
@@ -177,11 +178,79 @@ CREATE TABLE "notifications" (
   "ticketId" TEXT
 );
 
+CREATE TYPE "OutboxStatus" AS ENUM ('pending', 'leased', 'delivered', 'failed', 'dead_letter');
+CREATE TABLE "Client" (
+  "id" TEXT PRIMARY KEY,
+  "name" TEXT NOT NULL
+);
+CREATE TABLE "BusinessUnit" (
+  "id" TEXT PRIMARY KEY,
+  "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
+  "name" TEXT NOT NULL,
+  "slug" TEXT NOT NULL UNIQUE,
+  "active" BOOLEAN NOT NULL DEFAULT true
+);
+CREATE TABLE "UserBusinessUnit" (
+  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
+  "businessUnitId" TEXT NOT NULL REFERENCES "BusinessUnit"("id") ON DELETE CASCADE,
+  PRIMARY KEY ("userId", "businessUnitId")
+);
+CREATE TABLE "ApprovedConnector" (
+  "id" TEXT PRIMARY KEY,
+  "channel" TEXT NOT NULL,
+  "provider" TEXT NOT NULL,
+  "displayName" TEXT NOT NULL,
+  "enabled" BOOLEAN NOT NULL DEFAULT true,
+  UNIQUE ("channel", "provider")
+);
+CREATE TABLE "MessageChannelRoute" (
+  "id" TEXT PRIMARY KEY,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "clientId" TEXT REFERENCES "Client"("id") ON DELETE CASCADE,
+  "channel" TEXT NOT NULL,
+  "provider" TEXT NOT NULL,
+  "providerConfig" JSONB NOT NULL DEFAULT '{}'::jsonb,
+  "priority" INTEGER NOT NULL DEFAULT 100,
+  "active" BOOLEAN NOT NULL DEFAULT true
+);
+CREATE TABLE "OutboundMessage" (
+  "id" TEXT PRIMARY KEY,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "clientId" TEXT REFERENCES "Client"("id") ON DELETE SET NULL,
+  "channel" TEXT NOT NULL,
+  "eventType" TEXT NOT NULL,
+  "recipient" TEXT NOT NULL,
+  "templateKey" TEXT NOT NULL,
+  "payload" JSONB NOT NULL DEFAULT '{}'::jsonb,
+  "status" "OutboxStatus" NOT NULL DEFAULT 'pending',
+  "attempts" INTEGER NOT NULL DEFAULT 0,
+  "maxAttempts" INTEGER NOT NULL DEFAULT 2,
+  "nextAttemptAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "lockedBy" TEXT,
+  "lockedUntil" TIMESTAMP(3),
+  "deliveredAt" TIMESTAMP(3),
+  "providerMsgId" TEXT,
+  "lastError" TEXT,
+  "idempotencyKey" TEXT UNIQUE,
+  "traceparent" TEXT
+);
+
 INSERT INTO "User" ("id", "name", "email", "isAdmin", "external_user") VALUES
   ('u-admin', 'Admin', 'admin@barefootcoders.com', true, false),
   ('u-staff', 'Staff', 'staff@barefootcoders.com', false, false),
   ('u-alice', 'Alice', 'alice@acme.com', false, true),
   ('u-bob', 'Bob', 'bob@beta.com', false, true);
+
+INSERT INTO "Client" ("id", "name") VALUES ('c-acme', 'Acme Corp'), ('c-beta', 'Beta LLC');
+INSERT INTO "BusinessUnit" ("id", "clientId", "name", "slug", "active") VALUES ('bu-acme', 'c-acme', 'Eng', 'acme-eng', true);
+INSERT INTO "UserBusinessUnit" ("userId", "businessUnitId") VALUES ('u-alice', 'bu-acme');
+INSERT INTO "ApprovedConnector" ("id", "channel", "provider", "displayName", "enabled") VALUES
+  ('conn-mailgun', 'email', 'mailgun', 'Mailgun', true),
+  ('conn-twilio', 'sms', 'twilio', 'Twilio SMS', true);
+INSERT INTO "OutboundMessage" ("id", "clientId", "channel", "eventType", "recipient", "templateKey", "payload", "traceparent") VALUES
+  ('msg-acme-1', 'c-acme', 'email', 'ticket_created', 'alice@acme.com', 'ticket_created', '{"ticketId":"t-101"}'::jsonb, '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01');
 
 INSERT INTO "notifications" ("id", "text", "read", "userId", "ticketId") VALUES
   ('n-alice-1', 'Ticket #101 updated', false, 'u-alice', 't-101'),
@@ -230,6 +299,7 @@ class IntegrationsServiceE2ETests(unittest.TestCase):
                 "-e", f"JOSE_IAP_JWKS_URL=http://127.0.0.1:{cls.jwks_port}/jwks.json",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
                 "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+                "-e", f"OUTBOX_WORKER_TOKEN={WORKER_TOKEN}",
                 IMAGE,
             ],
             text=True,
@@ -344,6 +414,105 @@ class IntegrationsServiceE2ETests(unittest.TestCase):
         self.assertEqual(http_req(f"{self.base}/api/v2/integrations/notifications/n-alice-1/read", method="POST", headers=self.tok_alice)[0], 204)
         res2 = json.loads(http_req(f"{self.base}/api/v2/integrations/notifications", headers=self.tok_alice)[2])
         self.assertEqual(res2["unreadCount"], 0)
+
+    def test_05_message_routes_and_transactional_outbox_lease_ack_nack(self):
+        # Negative: unapproved provider rejected (400)
+        st, _, _ = http_req(
+            f"{self.base}/api/v2/integrations/clients/c-acme/message-routes",
+            method="POST",
+            headers={**self.tok_alice, "Content-Type": "application/json"},
+            data=json.dumps({"channel": "email", "provider": "rogue_mailer", "providerConfig": {}}).encode(),
+        )
+        self.assertEqual(st, 400)
+
+        # Negative: Alice cannot configure Beta's route (403)
+        st, _, _ = http_req(
+            f"{self.base}/api/v2/integrations/clients/c-beta/message-routes",
+            method="POST",
+            headers={**self.tok_alice, "Content-Type": "application/json"},
+            data=json.dumps({"channel": "email", "provider": "mailgun", "providerConfig": {}}).encode(),
+        )
+        self.assertEqual(st, 403)
+
+        # Positive: Alice configures Acme's email -> mailgun route (201)
+        st, _, body = http_req(
+            f"{self.base}/api/v2/integrations/clients/c-acme/message-routes",
+            method="POST",
+            headers={**self.tok_alice, "Content-Type": "application/json"},
+            data=json.dumps({"channel": "email", "provider": "mailgun", "providerConfig": {"domain": "mg.acme.com", "secretRef": "sm://acme/mg"}}).encode(),
+        )
+        self.assertEqual(st, 201, f"Create client route failed: {st} {body}")
+
+        # Worker without token -> 401
+        self.assertEqual(
+            http_req(
+                f"{self.base}/api/v2/integrations/outbox/lease",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                data=json.dumps({"workerId": "w1", "channel": "email", "provider": "mailgun"}).encode(),
+            )[0],
+            401,
+        )
+
+        # Worker leases due email/mailgun message via SKIP LOCKED
+        w_hdr = {"Authorization": f"Bearer {WORKER_TOKEN}", "Content-Type": "application/json"}
+        st, _, body = http_req(
+            f"{self.base}/api/v2/integrations/outbox/lease",
+            method="POST",
+            headers=w_hdr,
+            data=json.dumps({"workerId": "mailgun-worker-1", "channel": "email", "provider": "mailgun", "batchSize": 5}).encode(),
+        )
+        self.assertEqual(st, 200, f"Lease failed: {st} {body}")
+        leased = json.loads(body)["items"]
+        self.assertEqual(len(leased), 1)
+        self.assertEqual(leased[0]["message"]["id"], "msg-acme-1")
+        self.assertEqual(leased[0]["route"]["provider"], "mailgun")
+
+        # Second concurrent lease returns empty (SKIP LOCKED!)
+        leased2 = json.loads(
+            http_req(
+                f"{self.base}/api/v2/integrations/outbox/lease",
+                method="POST",
+                headers=w_hdr,
+                data=json.dumps({"workerId": "mailgun-worker-2", "channel": "email", "provider": "mailgun"}).encode(),
+            )[2]
+        )["items"]
+        self.assertEqual(len(leased2), 0)
+
+        # Worker nacks with deadLetter=true -> admin retries -> worker leases & acks
+        self.assertEqual(
+            http_req(
+                f"{self.base}/api/v2/integrations/outbox/msg-acme-1/nack",
+                method="POST",
+                headers=w_hdr,
+                data=json.dumps({"error": "550 mailbox unavailable", "deadLetter": True}).encode(),
+            )[0],
+            204,
+        )
+        st, _, body = http_req(f"{self.base}/api/v2/integrations/outbox/msg-acme-1/retry", method="POST", headers=self.tok_admin)
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["status"], "pending")
+
+        leased3 = json.loads(
+            http_req(
+                f"{self.base}/api/v2/integrations/outbox/lease",
+                method="POST",
+                headers=w_hdr,
+                data=json.dumps({"workerId": "mailgun-worker-1", "channel": "email", "provider": "mailgun"}).encode(),
+            )[2]
+        )["items"]
+        self.assertEqual(len(leased3), 1)
+        self.assertEqual(
+            http_req(
+                f"{self.base}/api/v2/integrations/outbox/msg-acme-1/ack",
+                method="POST",
+                headers=w_hdr,
+                data=json.dumps({"providerMessageId": "mg-98765"}).encode(),
+            )[0],
+            204,
+        )
+        outbox_items = json.loads(http_req(f"{self.base}/api/v2/integrations/outbox", headers=self.tok_admin)[2])["items"]
+        self.assertEqual(outbox_items[0]["status"], "delivered")
 
 
 if __name__ == "__main__":

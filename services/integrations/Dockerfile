@@ -10,7 +10,7 @@
 #   podman build --platform linux/amd64 \
 #     -f services/integrations/Dockerfile \
 #     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1 \
-#     -t localhost/spearmint-integrations:0.1.2 .
+#     -t localhost/spearmint-integrations:0.1.3 .
 
 ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1
 

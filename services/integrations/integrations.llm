@@ -12,6 +12,7 @@ I http body
 I http set_ctx_str
 I http set_ctx_int
 I http ctx_str
+I http ctx_int
 I http set_guard_deny
 I bytes to_str
 I jose verify_iap
@@ -36,6 +37,8 @@ I err fail
 # CallerRow uid:str is_admin:int is_ext:int
 # PingRow ok:int
 # CountRow total:int
+# JsonOutRow payload:json
+# RouteOwnerRow id:str clientId:str
 # EmailSourceDto id:str name:str provider:str defaultBusinessUnitId:str active:bool lastPolledAt:str createdAt:str
 # PollAckDto accepted:bool sourceId:str
 # WebhookDto id:str name:str url:str event:str active:bool createdAt:str
@@ -127,13 +130,50 @@ I err fail
                     . @3 set_ctx_int $ req "is_ext" $ is_ext
                     ? @2 str_eq $ wanted "portal"
                         1
-                        ? = $ is_ext 1
-                            @2 fail 403 "Internal staff access required."
-                            ? @2 str_eq $ wanted "admin"
-                                ? = $ is_admin 1
-                                    1
-                                    @2 fail 403 "Admin access required."
+                        ? @2 str_eq $ wanted "tenant_admin"
+                            ? = $ is_admin 1
                                 1
+                                ? = $ is_ext 1
+                                    1
+                                    @2 fail 403 "Admin or tenant admin access required."
+                            ? = $ is_ext 1
+                                @2 fail 403 "Internal staff access required."
+                                ? @2 str_eq $ wanted "admin"
+                                    ? = $ is_admin 1
+                                        1
+                                        @2 fail 403 "Admin access required."
+                                    1
+
+: auth_worker:int req:handle
+    L wtok env "OUTBOX_WORKER_TOKEN"
+    L auth_hdr hdr $ req "authorization"
+    ? gt sl $ wtok 0
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            ? @2 str_eq $ tok $ wtok
+                1
+                @2 fail 401 "Invalid worker bearer token."
+            @2 fail 401 "Worker bearer token required."
+        @2 fail 401 "OUTBOX_WORKER_TOKEN not configured."
+
+: can_manage_client:int db:handle req:handle cid:str
+    ? = @2 ctx_int $ req "is_admin" 1
+        1
+        L uid @2 ctx_str $ req "user_id"
+        L p N TwoKeyParam 1
+        . S $ p nid 0 $ cid
+        . S $ p uid 0 $ uid
+        L r @4 query $ db """
+            SELECT COUNT(*)::int AS total
+            FROM "UserBusinessUnit" ubu
+            JOIN "BusinessUnit" bu ON bu."id" = ubu."businessUnitId"
+            WHERE bu."clientId" = :nid AND ubu."userId" = :uid AND bu."active" = true
+        """ "CountRow" $ p
+        ? = $ r 0
+            0
+            ? gt G $ r total 0 0
+                1
+                0
 
 // --- Tripartite Health & Readiness Probes (public) ---
 
@@ -373,11 +413,487 @@ M "guard" "require_role:portal"
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in integrations domain."
 
+// --- Outbound Messaging Channel Routes (/api/v2/integrations/message-routes) ---
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_list_all_routes:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT json_build_object(
+              'items', COALESCE(json_agg(json_build_object(
+                'id', r."id",
+                'clientId', r."clientId",
+                'channel', r."channel",
+                'provider', r."provider",
+                'providerConfig', r."providerConfig",
+                'priority', r."priority",
+                'active', r."active",
+                'createdAt', to_char(r."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                'updatedAt', to_char(r."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+              ) ORDER BY r."channel" ASC, r."priority" ASC), '[]'::json)
+            )::text AS payload
+            FROM "MessageChannelRoute" r
+            WHERE :val = 1
+        """ "JsonOutRow" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_create_platform_route:int req:handle
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N BodyParam 1
+            . S $ p payload 0 $ bstr
+            L rows @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                conn AS (
+                  SELECT c."channel", c."provider"
+                  FROM "ApprovedConnector" c, j
+                  WHERE c."channel" = lower(trim(COALESCE(j.d->>'channel', '')))
+                    AND c."provider" = lower(trim(COALESCE(j.d->>'provider', '')))
+                    AND c."enabled" = true
+                  LIMIT 1
+                ),
+                ins AS (
+                  INSERT INTO "MessageChannelRoute" (
+                    "id", "createdAt", "updatedAt", "clientId", "channel", "provider", "providerConfig", "priority", "active"
+                  )
+                  SELECT
+                    gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL,
+                    conn."channel", conn."provider",
+                    COALESCE(j.d->'providerConfig', '{}'::jsonb),
+                    COALESCE((j.d->>'priority')::int, 100),
+                    COALESCE((j.d->>'active')::boolean, true)
+                  FROM j, conn
+                  RETURNING *
+                )
+                SELECT json_build_object(
+                  'id', ins."id",
+                  'clientId', ins."clientId",
+                  'channel', ins."channel",
+                  'provider', ins."provider",
+                  'providerConfig', ins."providerConfig",
+                  'priority', ins."priority",
+                  'active', ins."active",
+                  'createdAt', to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                  'updatedAt', to_char(ins."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                )::text AS payload
+                FROM ins
+            """ "JsonOutRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 400 "Bad Request" "connector_not_approved" "Channel/provider pair is not enabled in the platform ApprovedConnector catalog."
+                    @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_list_client_routes:int req:handle cid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        ? = @3 can_manage_client $ db $ req $ cid 0
+            @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to view message routes for this client."
+            L p N KeyParam 1
+            . S $ p id 0 $ cid
+            L rows @4 query $ db """
+                SELECT json_build_object(
+                  'items', COALESCE(json_agg(json_build_object(
+                    'id', r."id",
+                    'clientId', r."clientId",
+                    'channel', r."channel",
+                    'provider', r."provider",
+                    'providerConfig', r."providerConfig",
+                    'priority', r."priority",
+                    'active', r."active",
+                    'createdAt', to_char(r."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                    'updatedAt', to_char(r."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                  ) ORDER BY r."channel" ASC, r."priority" ASC), '[]'::json)
+                )::text AS payload
+                FROM "MessageChannelRoute" r
+                WHERE r."clientId" = :id
+            """ "JsonOutRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_create_client_route:int req:handle cid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            ? = @3 can_manage_client $ db $ req $ cid 0
+                @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to configure message routes for this client."
+                L p N KeyBodyParam 1
+                . S $ p id 0 $ cid
+                . S $ p payload 0 $ bstr
+                L rows @4 query $ db """
+                    WITH j AS (SELECT :payload::jsonb AS d),
+                    c_ok AS (SELECT "id" FROM "Client" WHERE "id" = :id),
+                    conn AS (
+                      SELECT c."channel", c."provider"
+                      FROM "ApprovedConnector" c, j
+                      WHERE c."channel" = lower(trim(COALESCE(j.d->>'channel', '')))
+                        AND c."provider" = lower(trim(COALESCE(j.d->>'provider', '')))
+                        AND c."enabled" = true
+                      LIMIT 1
+                    ),
+                    ins AS (
+                      INSERT INTO "MessageChannelRoute" (
+                        "id", "createdAt", "updatedAt", "clientId", "channel", "provider", "providerConfig", "priority", "active"
+                      )
+                      SELECT
+                        gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, c_ok."id",
+                        conn."channel", conn."provider",
+                        COALESCE(j.d->'providerConfig', '{}'::jsonb),
+                        COALESCE((j.d->>'priority')::int, 100),
+                        COALESCE((j.d->>'active')::boolean, true)
+                      FROM j, c_ok, conn
+                      RETURNING *
+                    )
+                    SELECT json_build_object(
+                      'id', ins."id",
+                      'clientId', ins."clientId",
+                      'channel', ins."channel",
+                      'provider', ins."provider",
+                      'providerConfig', ins."providerConfig",
+                      'priority', ins."priority",
+                      'active', ins."active",
+                      'createdAt', to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                      'updatedAt', to_char(ins."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )::text AS payload
+                    FROM ins
+                """ "JsonOutRow" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    ? = sl $ rows 0
+                        @5 problem > req 400 "Bad Request" "connector_not_approved" "Client not found or channel/provider is not enabled in ApprovedConnector."
+                        @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_update_route:int req:handle rid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L lp N KeyParam 1
+            . S $ lp id 0 $ rid
+            L own @4 query $ db """SELECT "id", COALESCE("clientId", '') AS "clientId" FROM "MessageChannelRoute" WHERE "id" = :id LIMIT 1""" "RouteOwnerRow" $ lp
+            ? = $ own 0
+                @1 deny_err > req
+                ? = sl $ own 0
+                    @5 problem > req 404 "Not Found" "route_not_found" "Message channel route not found."
+                    L cid sc "" G $ own clientId 0
+                    L allowed ? = sl $ cid 0
+                        ? = @2 ctx_int $ req "is_admin" 1 1 0
+                        @3 can_manage_client $ db $ req $ cid
+                    ? = $ allowed 0
+                        @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to update this route."
+                        L p N KeyBodyParam 1
+                        . S $ p id 0 $ rid
+                        . S $ p payload 0 $ bstr
+                        L rows @4 query $ db """
+                            WITH j AS (SELECT :payload::jsonb AS d)
+                            UPDATE "MessageChannelRoute" r
+                            SET
+                              "providerConfig" = COALESCE(j.d->'providerConfig', r."providerConfig"),
+                              "priority"       = COALESCE((j.d->>'priority')::int, r."priority"),
+                              "active"         = COALESCE((j.d->>'active')::boolean, r."active"),
+                              "updatedAt"      = CURRENT_TIMESTAMP
+                            FROM j
+                            WHERE r."id" = :id
+                            RETURNING json_build_object(
+                              'id', r."id",
+                              'clientId', r."clientId",
+                              'channel', r."channel",
+                              'provider', r."provider",
+                              'providerConfig', r."providerConfig",
+                              'priority', r."priority",
+                              'active', r."active",
+                              'createdAt', to_char(r."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                              'updatedAt', to_char(r."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                            )::text AS payload
+                        """ "JsonOutRow" $ p
+                        ? = $ rows 0
+                            @1 deny_err > req
+                            @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_delete_route:int req:handle rid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L lp N KeyParam 1
+        . S $ lp id 0 $ rid
+        L own @4 query $ db """SELECT "id", COALESCE("clientId", '') AS "clientId" FROM "MessageChannelRoute" WHERE "id" = :id LIMIT 1""" "RouteOwnerRow" $ lp
+        ? = $ own 0
+            @1 deny_err > req
+            ? = sl $ own 0
+                @5 problem > req 404 "Not Found" "route_not_found" "Message channel route not found."
+                L cid sc "" G $ own clientId 0
+                L allowed ? = sl $ cid 0
+                    ? = @2 ctx_int $ req "is_admin" 1 1 0
+                    @3 can_manage_client $ db $ req $ cid
+                ? = $ allowed 0
+                    @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to delete this route."
+                    L _ @3 exec $ db """DELETE FROM "MessageChannelRoute" WHERE "id" = :id""" $ lp
+                    @4 reply > req 204 "" ""
+
+// --- Transactional OutboundMessage Outbox (/api/v2/integrations/outbox) ---
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_list_outbox:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT json_build_object(
+              'items', COALESCE(json_agg(json_build_object(
+                'id', m."id",
+                'clientId', m."clientId",
+                'channel', m."channel",
+                'eventType', m."eventType",
+                'recipient', m."recipient",
+                'templateKey', m."templateKey",
+                'payload', m."payload",
+                'status', m."status"::text,
+                'attempts', m."attempts",
+                'maxAttempts', m."maxAttempts",
+                'nextAttemptAt', to_char(m."nextAttemptAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                'idempotencyKey', m."idempotencyKey",
+                'traceparent', m."traceparent",
+                'lastError', m."lastError",
+                'createdAt', to_char(m."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+              ) ORDER BY m."createdAt" DESC), '[]'::json)
+            )::text AS payload
+            FROM "OutboundMessage" m
+            WHERE :val = 1
+        """ "JsonOutRow" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_retry_outbox:int req:handle mid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyParam 1
+        . S $ p id 0 $ mid
+        L rows @4 query $ db """
+            UPDATE "OutboundMessage" m
+            SET "status" = 'pending'::"OutboxStatus", "nextAttemptAt" = CURRENT_TIMESTAMP, "lockedBy" = NULL, "lockedUntil" = NULL, "updatedAt" = CURRENT_TIMESTAMP
+            WHERE m."id" = :id
+            RETURNING json_build_object(
+              'id', m."id",
+              'clientId', m."clientId",
+              'channel', m."channel",
+              'eventType', m."eventType",
+              'recipient', m."recipient",
+              'templateKey', m."templateKey",
+              'payload', m."payload",
+              'status', m."status"::text,
+              'attempts', m."attempts",
+              'maxAttempts', m."maxAttempts",
+              'nextAttemptAt', to_char(m."nextAttemptAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'idempotencyKey', m."idempotencyKey",
+              'traceparent', m."traceparent",
+              'lastError', m."lastError",
+              'createdAt', to_char(m."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            )::text AS payload
+        """ "JsonOutRow" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            ? = sl $ rows 0
+                @5 problem > req 404 "Not Found" "message_not_found" "Outbound message not found."
+                @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_worker"
+: h_lease_outbox:int req:handle
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N BodyParam 1
+            . S $ p payload 0 $ bstr
+            L rows @4 query $ db """
+                WITH j AS (
+                  SELECT
+                    trim(COALESCE(:payload::jsonb->>'workerId', 'worker')) AS wid,
+                    lower(trim(COALESCE(:payload::jsonb->>'channel', ''))) AS ch,
+                    lower(trim(COALESCE(:payload::jsonb->>'provider', ''))) AS prov,
+                    LEAST(GREATEST(COALESCE((:payload::jsonb->>'batchSize')::int, 10), 1), 100) AS lim,
+                    LEAST(GREATEST(COALESCE((:payload::jsonb->>'leaseSeconds')::int, 60), 10), 600) AS lease_sec
+                ),
+                candidates AS (
+                  SELECT m."id", r."id" AS route_id
+                  FROM "OutboundMessage" m
+                  JOIN j ON m."channel" = j.ch
+                  JOIN LATERAL (
+                    SELECT rt.*
+                    FROM "MessageChannelRoute" rt
+                    WHERE rt."channel" = m."channel"
+                      AND rt."active" = true
+                      AND (rt."clientId" = m."clientId" OR rt."clientId" IS NULL)
+                    ORDER BY (rt."clientId" IS NULL) ASC, rt."priority" ASC
+                    LIMIT 1
+                  ) r ON r."provider" = j.prov
+                  WHERE (m."status" = 'pending'::"OutboxStatus" AND m."nextAttemptAt" <= CURRENT_TIMESTAMP)
+                     OR (m."status" = 'leased'::"OutboxStatus" AND m."lockedUntil" <= CURRENT_TIMESTAMP)
+                  ORDER BY m."nextAttemptAt" ASC
+                  LIMIT (SELECT lim FROM j)
+                  FOR UPDATE OF m SKIP LOCKED
+                ),
+                leased AS (
+                  UPDATE "OutboundMessage" m
+                  SET
+                    "status" = 'leased'::"OutboxStatus",
+                    "lockedBy" = (SELECT wid FROM j),
+                    "lockedUntil" = CURRENT_TIMESTAMP + ((SELECT lease_sec FROM j) || ' seconds')::interval,
+                    "updatedAt" = CURRENT_TIMESTAMP
+                  FROM candidates c
+                  WHERE m."id" = c."id"
+                  RETURNING m.*, c.route_id
+                )
+                SELECT json_build_object(
+                  'items', COALESCE(json_agg(json_build_object(
+                    'message', json_build_object(
+                      'id', l."id",
+                      'clientId', l."clientId",
+                      'channel', l."channel",
+                      'eventType', l."eventType",
+                      'recipient', l."recipient",
+                      'templateKey', l."templateKey",
+                      'payload', l."payload",
+                      'status', l."status"::text,
+                      'attempts', l."attempts",
+                      'maxAttempts', l."maxAttempts",
+                      'nextAttemptAt', to_char(l."nextAttemptAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                      'idempotencyKey', l."idempotencyKey",
+                      'traceparent', l."traceparent",
+                      'lastError', l."lastError",
+                      'createdAt', to_char(l."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    ),
+                    'route', json_build_object(
+                      'id', rt."id",
+                      'clientId', rt."clientId",
+                      'channel', rt."channel",
+                      'provider', rt."provider",
+                      'providerConfig', rt."providerConfig",
+                      'priority', rt."priority",
+                      'active', rt."active",
+                      'createdAt', to_char(rt."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                      'updatedAt', to_char(rt."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )
+                  )), '[]'::json)
+                )::text AS payload
+                FROM leased l
+                JOIN "MessageChannelRoute" rt ON rt."id" = l.route_id
+            """ "JsonOutRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_worker"
+: h_ack_outbox:int req:handle mid:str
+    L raw @1 body $ req
+    L bstr ? = $ raw 0 "{}" @1 to_str $ raw
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N KeyBodyParam 1
+        . S $ p id 0 $ mid
+        . S $ p payload 0 $ bstr
+        L n @3 exec $ db """
+            UPDATE "OutboundMessage"
+            SET
+              "status" = 'delivered'::"OutboxStatus",
+              "deliveredAt" = CURRENT_TIMESTAMP,
+              "providerMsgId" = NULLIF(trim(COALESCE(:payload::jsonb->>'providerMessageId', '')), ''),
+              "lockedBy" = NULL,
+              "lockedUntil" = NULL,
+              "updatedAt" = CURRENT_TIMESTAMP
+            WHERE "id" = :id
+        """ $ p
+        ? lt $ n 0
+            @1 deny_err > req
+            ? = $ n 0
+                @5 problem > req 404 "Not Found" "message_not_found" "Outbound message not found."
+                @4 reply > req 204 "" ""
+
+M "guard" "auth_worker"
+: h_nack_outbox:int req:handle mid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Error details are required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ mid
+            . S $ p payload 0 $ bstr
+            L n @3 exec $ db """
+                WITH j AS (
+                  SELECT
+                    COALESCE(:payload::jsonb->>'error', 'delivery failed') AS err_msg,
+                    COALESCE((:payload::jsonb->>'deadLetter')::boolean, false) AS dl,
+                    LEAST(GREATEST(COALESCE((:payload::jsonb->>'retryAfterSeconds')::int, 60), 1), 86400) AS retry_sec
+                )
+                UPDATE "OutboundMessage" m
+                SET
+                  "attempts" = m."attempts" + 1,
+                  "lastError" = (SELECT err_msg FROM j),
+                  "status" = CASE
+                    WHEN (SELECT dl FROM j) OR (m."attempts" + 1 >= m."maxAttempts") THEN 'dead_letter'::"OutboxStatus"
+                    ELSE 'pending'::"OutboxStatus"
+                  END,
+                  "nextAttemptAt" = CURRENT_TIMESTAMP + ((SELECT retry_sec FROM j) || ' seconds')::interval,
+                  "lockedBy" = NULL,
+                  "lockedUntil" = NULL,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                WHERE m."id" = :id
+            """ $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                ? = $ n 0
+                    @5 problem > req 404 "Not Found" "message_not_found" "Outbound message not found."
+                    @4 reply > req 204 "" ""
+
 : main:int
     .
         @1 set_guard_deny deny_err
         .
-            rt env "INTEGRATIONS_PORT" 13
+            rt env "INTEGRATIONS_PORT" 24
                 "GET" "/livez" h_livez
                 "GET" "/readyz" h_readyz
                 "GET" "/healthz" h_shallow
@@ -391,5 +907,16 @@ M "guard" "require_role:portal"
                 "DELETE" "/api/v2/integrations/webhooks/:wid" h_delete_webhook
                 "GET" "/api/v2/integrations/notifications" h_list_notifications
                 "POST" "/api/v2/integrations/notifications/:nid/read" h_mark_notification_read
+                "GET" "/api/v2/integrations/message-routes" h_list_all_routes
+                "POST" "/api/v2/integrations/message-routes" h_create_platform_route
+                "GET" "/api/v2/integrations/clients/:cid/message-routes" h_list_client_routes
+                "POST" "/api/v2/integrations/clients/:cid/message-routes" h_create_client_route
+                "PATCH" "/api/v2/integrations/message-routes/:rid" h_update_route
+                "DELETE" "/api/v2/integrations/message-routes/:rid" h_delete_route
+                "GET" "/api/v2/integrations/outbox" h_list_outbox
+                "POST" "/api/v2/integrations/outbox/lease" h_lease_outbox
+                "POST" "/api/v2/integrations/outbox/:mid/ack" h_ack_outbox
+                "POST" "/api/v2/integrations/outbox/:mid/nack" h_nack_outbox
+                "POST" "/api/v2/integrations/outbox/:mid/retry" h_retry_outbox
                 h_fallback
             0

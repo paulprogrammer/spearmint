@@ -21,6 +21,6 @@ Pluggable inbound email sources, outbound webhooks, and per-user in-app notifica
 
 ```bash
 podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
-podman build --platform linux/amd64 -f services/integrations/Dockerfile -t localhost/spearmint-integrations:0.1.2 .
+podman build --platform linux/amd64 -f services/integrations/Dockerfile -t localhost/spearmint-integrations:0.1.3 .
 python3 services/integrations/test_e2e.py
 ```
