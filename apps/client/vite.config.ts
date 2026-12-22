@@ -47,6 +47,10 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 3002,
     proxy: {
+      "/api/v2/tickets": {
+        target: process.env.TICKETS_URL || "http://localhost:3005",
+        changeOrigin: true,
+      },
       "/api/v2/storage": {
         target: process.env.STORAGE_URL || "http://localhost:3003",
         changeOrigin: true,

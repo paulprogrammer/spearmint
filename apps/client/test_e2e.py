@@ -41,9 +41,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.8")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.9")
 TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
 STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
+TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.2")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
 INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
 API_IMAGE = os.environ.get(
@@ -483,6 +484,28 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             ).strip()
             cls.containers.append(cls.st_cid)
 
+            # 3f. Start v2 Tickets microservice (llmlang v1.1.1)
+            cls.tkt_name = f"{cls.net_name}-tickets"
+            cls.tkt_cid = subprocess.check_output(
+                [
+                    "podman", "run", "-d", "--rm",
+                    "--network", cls.net_name,
+                    "--name", cls.tkt_name,
+                    "--add-host=host.containers.internal:host-gateway",
+                    "-e", "TICKETS_PORT=3005",
+                    "-e", f"DATABASE_URL={cls.db_url}",
+                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
+                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
+                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
+                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
+                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+                    TICKETS_IMAGE,
+                ],
+                text=True,
+            ).strip()
+            cls.containers.append(cls.tkt_cid)
+
             # 4. Start TWO instances of the exact same immutable client image with DIFFERENT runtime configs
             cls.client_a_port = free_port()
             cls.client_a_cfg = {
@@ -504,6 +527,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
+                    "-e", f"TICKETS_UPSTREAM={cls.tkt_name}:3005",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_a_cfg['BASE_URL']}",
@@ -536,6 +560,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
+                    "-e", f"TICKETS_UPSTREAM={cls.tkt_name}:3005",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_b_cfg['BASE_URL']}",
@@ -656,52 +681,39 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             )
             assert st == 201, f"Assign {email} to BU {bu_id} via v2 failed: {st} {mem}"
 
-        # Create segregated tickets across the 3 Business Units
-        def make_ticket(tok, title, detail, bu_id, client_id, email, name):
+        # Create segregated tickets across the 3 Business Units via v2 Tickets service
+        def make_ticket(email, title, detail, bu_id):
             st, _, res = json_req(
-                f"{cls.url_a}/api/v1/ticket/create",
+                f"{cls.url_a}/api/v2/tickets/portal",
                 method="POST",
-                token=tok,
+                extra_headers=cls._iap_headers(email),
                 payload={
                     "title": title,
                     "detail": detail,
                     "priority": "High",
-                    "type": "support",
-                    "name": name,
-                    "email": email,
                     "businessUnitId": bu_id,
-                    "company": {"id": client_id},
                 },
             )
-            assert st in (200, 201) and res.get("id"), f"Create ticket '{title}' failed: {st} {res}"
+            assert st == 201 and res.get("id"), f"Create v2 ticket '{title}' failed: {st} {res}"
             return res["id"]
 
         cls.t_acme_eng = make_ticket(
-            cls.tokens["alice"],
+            "alice@acme.com",
             "Acme VPN outage in us-central1",
             "WireGuard tunnel flapping for engineering cluster.",
             cls.bu_acme_eng,
-            cls.acme_client_id,
-            "alice@acme.com",
-            "Alice Acme-Eng",
         )
         cls.t_acme_ops = make_ticket(
-            cls.tokens["carol"],
+            "carol@acme.com",
             "Acme warehouse scanner sync",
             "Barcode scanners stuck on batch 42.",
             cls.bu_acme_ops,
-            cls.acme_client_id,
-            "carol@acme.com",
-            "Carol Acme-Ops",
         )
         cls.t_beta_sec = make_ticket(
-            cls.tokens["bob"],
+            "bob@beta.com",
             "Beta SOC2 audit evidence request",
             "Need Q4 access review export for Beta LLC.",
             cls.bu_beta_sec,
-            cls.beta_client_id,
-            "bob@beta.com",
-            "Bob Beta-Sec",
         )
 
         # Create Knowledge Base content via v2 Knowledge service (2 published, 1 internal draft)
@@ -911,38 +923,46 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         self.assertIn("Acme Corp", admin_clients["html"])
         self.assertIn("Beta LLC", admin_clients["html"])
 
-        # Authenticated External Portal User Alice (acme-eng): /portal/issues renders only Acme Eng ticket
-        alice_portal = json.loads(dump_dom(f"{self.url_a}/portal/issues", virtual_time_budget_ms=2500, session_cookie=self.tokens["alice"]))
+        # Authenticated External Portal User Alice (acme-eng): /portal/issues (backed by v2 Tickets) renders only Acme Eng ticket
+        alice_portal = json.loads(
+            dump_dom(
+                f"{self.url_a}/portal/issues",
+                virtual_time_budget_ms=2500,
+                session_cookie=self.tokens["alice"],
+                extra_headers=self._iap_headers("alice@acme.com"),
+            )
+        )
         self.assertIn("Acme VPN outage in us-central1", alice_portal["html"])
         self.assertNotIn("Acme warehouse scanner sync", alice_portal["html"])
         self.assertNotIn("Beta SOC2 audit evidence request", alice_portal["html"])
 
     def test_03_tenant_and_bu_segregation(self):
-        """External portal users see only their own BU's tickets and are blocked from other tenants and sibling BUs."""
-        # Alice (acme-eng)
-        st, _, res = json_req(f"{self.url_a}/api/v1/tickets/user/external", token=self.tokens["alice"])
-        self.assertEqual(st, 200)
-        alice_ids = {t["id"] for t in res.get("tickets", [])}
-        self.assertEqual(alice_ids, {self.t_acme_eng})
+        """External portal users see only their own BU's tickets (v2 Tickets: 403 sibling BU, 404 cross-tenant)."""
+        iap_alice = self._iap_headers("alice@acme.com")
+        iap_carol = self._iap_headers("carol@acme.com")
+        iap_bob = self._iap_headers("bob@beta.com")
 
-        # Alice can open her own ticket, blocked on Carol (same tenant, different BU) and Bob (different tenant)
-        self.assertEqual(json_req(f"{self.url_a}/api/v1/ticket/{self.t_acme_eng}", token=self.tokens["alice"])[0], 200)
-        self.assertEqual(json_req(f"{self.url_a}/api/v1/ticket/{self.t_acme_ops}", token=self.tokens["alice"])[0], 403)
-        self.assertEqual(json_req(f"{self.url_a}/api/v1/ticket/{self.t_beta_sec}", token=self.tokens["alice"])[0], 403)
+        # Alice (acme-eng)
+        st, _, res = json_req(f"{self.url_a}/api/v2/tickets/portal", extra_headers=iap_alice)
+        self.assertEqual(st, 200)
+        self.assertEqual({t["id"] for t in res.get("items", [])}, {self.t_acme_eng})
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/portal/{self.t_acme_eng}", extra_headers=iap_alice)[0], 200)
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/portal/{self.t_acme_ops}", extra_headers=iap_alice)[0], 403)
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/portal/{self.t_beta_sec}", extra_headers=iap_alice)[0], 404)
 
         # Carol (acme-ops)
-        st, _, res = json_req(f"{self.url_a}/api/v1/tickets/user/external", token=self.tokens["carol"])
+        st, _, res = json_req(f"{self.url_a}/api/v2/tickets/portal", extra_headers=iap_carol)
         self.assertEqual(st, 200)
-        self.assertEqual({t["id"] for t in res.get("tickets", [])}, {self.t_acme_ops})
-        self.assertEqual(json_req(f"{self.url_a}/api/v1/ticket/{self.t_acme_eng}", token=self.tokens["carol"])[0], 403)
-        self.assertEqual(json_req(f"{self.url_a}/api/v1/ticket/{self.t_beta_sec}", token=self.tokens["carol"])[0], 403)
+        self.assertEqual({t["id"] for t in res.get("items", [])}, {self.t_acme_ops})
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/portal/{self.t_acme_eng}", extra_headers=iap_carol)[0], 403)
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/portal/{self.t_beta_sec}", extra_headers=iap_carol)[0], 404)
 
         # Bob (beta-sec)
-        st, _, res = json_req(f"{self.url_b}/api/v1/tickets/user/external", token=self.tokens["bob"])
+        st, _, res = json_req(f"{self.url_b}/api/v2/tickets/portal", extra_headers=iap_bob)
         self.assertEqual(st, 200)
-        self.assertEqual({t["id"] for t in res.get("tickets", [])}, {self.t_beta_sec})
-        self.assertEqual(json_req(f"{self.url_b}/api/v1/ticket/{self.t_acme_eng}", token=self.tokens["bob"])[0], 403)
-        self.assertEqual(json_req(f"{self.url_b}/api/v1/ticket/{self.t_acme_ops}", token=self.tokens["bob"])[0], 403)
+        self.assertEqual({t["id"] for t in res.get("items", [])}, {self.t_beta_sec})
+        self.assertEqual(json_req(f"{self.url_b}/api/v2/tickets/portal/{self.t_acme_eng}", extra_headers=iap_bob)[0], 404)
+        self.assertEqual(json_req(f"{self.url_b}/api/v2/tickets/portal/{self.t_acme_ops}", extra_headers=iap_bob)[0], 404)
 
         # v2 Storage tenant isolation: Alice uploads attachment -> Alice downloads 200, Carol (sibling BU) 403, Bob (cross-tenant) 404
         boundary = "----SpearmintClientE2EStorage99"
@@ -1004,10 +1024,13 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         bu_slugs = {b["slug"] for b in (acme_bus.get("items", []) + beta_bus.get("items", []))}
         self.assertEqual(bu_slugs, {"acme-eng", "acme-ops", "beta-sec"})
 
-        # Admin can read all 3 tickets across both tenants
+        # Admin can read all 3 tickets across both tenants + metrics via v2 Tickets
+        st, _, metrics = json_req(f"{self.url_a}/api/v2/tickets/metrics", extra_headers=self.iap_admin)
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(metrics.get("open", 0), 3)
         for tid in (self.t_acme_eng, self.t_acme_ops, self.t_beta_sec):
-            st, _, t_res = json_req(f"{self.url_a}/api/v1/ticket/{tid}", token=self.tok_admin)
-            self.assertEqual(st, 200, f"Admin failed to read ticket {tid}: {t_res}")
+            st, _, t_res = json_req(f"{self.url_a}/api/v2/tickets/{tid}", extra_headers=self.iap_admin)
+            self.assertEqual(st, 200, f"Admin failed to read v2 ticket {tid}: {t_res}")
 
         # Public v2 KB shows only published articles and slug lookup works; hides draft
         st, _, pub_all = json_req(f"{self.url_a}/api/v2/knowledge/public/articles")

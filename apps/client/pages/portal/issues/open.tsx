@@ -7,28 +7,28 @@ import moment from "moment";
 import Link from "~lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../../store/session";
+import { v2Json } from "~lib/v2-api";
 
 function classNames(...classes: any) {
   return classes.filter(Boolean).join(" ");
 }
 
-async function getUserTickets(token: any) {
-  const res = await fetch(`/api/v1/tickets/user/open/external`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  return res.json();
+async function getUserTickets() {
+  const data = await v2Json<{ items: any[] }>(`/api/v2/tickets/portal`);
+  return {
+    tickets: (data.items || [])
+      .filter((tk) => !tk.isComplete)
+      .map((tk) => ({ ...tk, Number: tk.number ?? tk.Number })),
+  };
 }
 
 export default function Tickets() {
   const router = useRouter();
   const { t } = useTranslation("peppermint");
 
-  const token = getCookie("session");
   const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ["allusertickets"],
-    queryFn: () => getUserTickets(token),
+    queryKey: ["allusertickets", "open"],
+    queryFn: () => getUserTickets(),
   });
 
   const user = useUser();

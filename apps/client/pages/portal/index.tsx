@@ -7,6 +7,7 @@ import { useRouter } from "~lib/router";
 import { getCookie } from "cookies-next";
 import moment from "moment";
 import { useUser } from "../../store/session";
+import { v2Json } from "~lib/v2-api";
 import {
   Table,
   TableBody,
@@ -30,21 +31,12 @@ export default function Home() {
   const [tickets, setTickets] = useState<any>();
 
   async function fetchTickets() {
-    const endpoint =
-      user && user.external_user
-        ? "/api/v1/tickets/user/open/external"
-        : "/api/v1/tickets/user/open";
-
-    await fetch(endpoint, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        setTickets(res.tickets);
-      });
+    const data = await v2Json<{ items: any[] }>(`/api/v2/tickets/portal`);
+    setTickets(
+      (data.items || [])
+        .filter((tk) => !tk.isComplete)
+        .map((tk) => ({ ...tk, Number: tk.number ?? tk.Number }))
+    );
   }
 
   async function datafetch() {

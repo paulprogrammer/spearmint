@@ -8,6 +8,7 @@ import { useRouter } from "~lib/router";
 import { getCookie } from "cookies-next";
 import moment from "moment";
 import { useUser } from "../store/session";
+import { v2Json } from "~lib/v2-api";
 import {
   Table,
   TableBody,
@@ -40,57 +41,21 @@ export default function Home() {
     setHour(hour);
   }
 
-  async function getOpenTickets() {
-    await fetch(`/api/v1/data/tickets/open`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        setOpenTickets(res.count);
-      });
-  }
-
-  async function getCompletedTickets() {
-    await fetch(`/api/v1/data/tickets/completed`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        setCompletedTickets(res.count);
-      });
-  }
-
-  async function getUnassginedTickets() {
-    await fetch(`/api/v1/data/tickets/unassigned`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        setUnassigned(res.count);
-      });
-  }
-
-  async function fetchTickets() {
-    await fetch(`/api/v1/tickets/open`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        console.log(res);
-        setTickets(res.tickets);
-      });
+  async function fetchMetricsAndTickets() {
+    const [metrics, list] = await Promise.all([
+      v2Json<{ open: number; closed: number; unassigned: number }>(
+        `/api/v2/tickets/metrics`
+      ),
+      v2Json<{ items: any[] }>(`/api/v2/tickets`),
+    ]);
+    setOpenTickets(metrics.open ?? 0);
+    setCompletedTickets(metrics.closed ?? 0);
+    setUnassigned(metrics.unassigned ?? 0);
+    const items = (list.items || []).map((tk) => ({
+      ...tk,
+      Number: tk.number ?? tk.Number,
+    }));
+    setTickets(items.filter((tk) => !tk.isComplete));
   }
 
   const stats = [
@@ -108,13 +73,11 @@ export default function Home() {
   ];
 
   async function datafetch() {
-    Promise.all([
-      fetchTickets(),
-      getOpenTickets(),
-      getCompletedTickets(),
-      getUnassginedTickets(),
-    ]);
-    await setLoading(false);
+    try {
+      await fetchMetricsAndTickets();
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {

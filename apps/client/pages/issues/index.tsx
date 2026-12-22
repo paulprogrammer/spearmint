@@ -12,14 +12,16 @@ import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
+import { v2Json } from "~lib/v2-api";
 
-async function getUserTickets(token: any) {
-  const res = await fetch(`/api/v1/tickets/all`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  return res.json();
+async function getUserTickets() {
+  const data = await v2Json<{ items: any[] }>(`/api/v2/tickets`);
+  return {
+    tickets: (data.items || []).map((tk) => ({
+      ...tk,
+      Number: tk.number ?? tk.Number,
+    })),
+  };
 }
 
 export default function Tickets() {
@@ -33,7 +35,7 @@ export default function Tickets() {
   // Fetch tickets data
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["allusertickets"],
-    queryFn: () => getUserTickets(token),
+    queryFn: () => getUserTickets(),
     refetchInterval: 3000,
   });
 
