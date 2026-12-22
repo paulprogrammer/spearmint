@@ -12,7 +12,7 @@ import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
-import { v2Json } from "~lib/v2-api";
+import { getSessionToken, v2Json } from "~lib/v2-api";
 
 async function getUserTickets() {
   const data = await v2Json<{ items: any[] }>(`/api/v2/tickets`);
@@ -28,15 +28,14 @@ export default function Tickets() {
   const router = useRouter();
   const { t } = useTranslation("peppermint");
 
-  const rawToken = getCookie("session");
-  const token = typeof rawToken === "string" ? rawToken : "";
+  const token = getSessionToken() || "";
   const user = useUser();
   
   // Fetch tickets data
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["allusertickets"],
     queryFn: () => getUserTickets(),
-    refetchInterval: 3000,
+    refetchInterval: 5000,
   });
 
   // Custom hooks for managing state
@@ -120,7 +119,19 @@ export default function Tickets() {
   }, [viewMode, kanbanGrouping, sortBy]);
 
   if (isLoading) {
-    return <Loader className="animate-spin" />;
+    return (
+      <div className="flex flex-1 items-center justify-center p-8">
+        <Loader className="animate-spin" />
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="p-6 text-sm text-red-600">
+        Failed to load issues: {(error as Error)?.message || "Unknown error"}
+      </div>
+    );
   }
 
   return (
