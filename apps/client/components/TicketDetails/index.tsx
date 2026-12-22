@@ -16,7 +16,7 @@ import {
   ContextMenuTrigger,
 } from "@/shadcn/ui/context-menu";
 import { CheckCircleIcon } from "@heroicons/react/20/solid";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import moment from "moment";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
@@ -106,7 +106,7 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
   const { t } = useTranslation("peppermint");
   const { theme } = useTheme();
 
-  const rawToken = getCookie("session");
+  const rawToken = getSessionToken();
   const token = typeof rawToken === "string" ? rawToken : "";
 
   const { user } = useUser();

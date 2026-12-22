@@ -11,7 +11,7 @@ import { Label } from "@/shadcn/ui/label";
 import { Textarea } from "@/shadcn/ui/textarea";
 import { MarkdownEditor } from "../MarkdownEditor";
 import MarkdownRenderer from "../MarkdownRenderer";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { Ellipsis, Link2 } from "lucide-react";
 import moment from "moment";
 import { useRouter } from "~lib/router";
@@ -34,7 +34,7 @@ function slugify(value: string) {
 
 export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { kbBaseUrl?: string }) {
   const router = useRouter();
-  const token = getCookie("session");
+  const token = getSessionToken();
   const { user } = useUser();
 
   const [loading, setLoading] = useState(true);

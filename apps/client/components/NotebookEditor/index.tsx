@@ -1,13 +1,13 @@
 import { Textarea } from "@/shadcn/ui/textarea";
 import { useEffect, useState } from "react";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { useRouter } from "~lib/router";
 import { toast } from "@/shadcn/hooks/use-toast";
 import { useDebounce } from "use-debounce";
 
 export default function NotebookEditor() {
   const router = useRouter();
-  const token = getCookie("session");
+  const token = getSessionToken();
 
   const [title, setTitle] = useState<string>("");
   const [content, setContent] = useState<string>("");

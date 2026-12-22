@@ -1,4 +1,4 @@
-import { getCookie } from "cookies-next";
+
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { useState } from "react";
@@ -22,11 +22,11 @@ import {
 } from "@/shadcn/ui/select";
 
 import { useUser } from "../store/session";
-import { v2Json } from "~lib/v2-api";
+import { v2Json , getSessionToken } from "~lib/v2-api";
 
 export default function UserProfile() {
   const { user } = useUser();
-  const token = getCookie("session");
+  const token = getSessionToken();
 
   const { t } = useTranslation("peppermint");
 

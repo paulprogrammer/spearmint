@@ -1,6 +1,6 @@
 import { Combobox, Dialog, Transition } from "@headlessui/react";
 import { Fragment, useEffect, useState } from "react";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { useRouter } from "~lib/router";
 import {
   DocumentPlusIcon,
@@ -55,7 +55,7 @@ export default function GlobalShortcut() {
   ];
 
   async function GlobalTicketSearch() {
-    const token = getCookie("session");
+    const token = getSessionToken();
     const res = await fetch(`/api/v2/tickets`, {
       method: "GET",
       credentials: "include",

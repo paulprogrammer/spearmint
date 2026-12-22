@@ -5,10 +5,10 @@ import useTranslation from "~lib/i18n";
 
 import { useRouter } from "~lib/router";
 
-import { getCookie } from "cookies-next";
+
 import moment from "moment";
 import { useUser } from "../store/session";
-import { v2Json } from "~lib/v2-api";
+import { v2Json , getSessionToken } from "~lib/v2-api";
 import {
   Table,
   TableBody,
@@ -23,7 +23,7 @@ export default function Home() {
   const { t } = useTranslation("peppermint");
 
   const { user } = useUser();
-  const token = getCookie("session");
+  const token = getSessionToken();
 
   const [hour, setHour] = useState<number>();
   const [openTickets, setOpenTickets] = useState(0);

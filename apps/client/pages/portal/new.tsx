@@ -9,7 +9,7 @@ import { CheckCircleIcon } from "@heroicons/react/20/solid";
 import { useRouter } from "~lib/router";
 import { useRef, useState } from "react";
 import { useUser } from "../../store/session";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { toast } from "@/shadcn/hooks/use-toast";
 import {
   Select,
@@ -63,7 +63,7 @@ export default function ClientTicketNew() {
    const [isUploading, setIsUploading] = useState(false);
    const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-   const token = getCookie("session");
+   const token = getSessionToken();
 
    const onAddFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
      if (!e.target.files) return;

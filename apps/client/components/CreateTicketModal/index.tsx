@@ -1,6 +1,6 @@
 import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -44,7 +44,7 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
 
   const router = useRouter();
 
-  const token = getCookie("session");
+  const token = getSessionToken();
 
   const { user } = useUser();
   const { state } = useSidebar();

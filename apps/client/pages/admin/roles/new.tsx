@@ -1,7 +1,7 @@
 import { Permission, PERMISSIONS_CONFIG } from "@/shadcn/lib/types/permissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { Search } from "lucide-react";
 import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
@@ -21,7 +21,7 @@ export default function Roles() {
   const handleAddRole = async () => {
     if (!roleName) return;
 
-    const token = getCookie("session");
+    const token = getSessionToken();
     const res = await fetch("/api/v2/identity/roles", {
       method: "POST",
       credentials: "include",
@@ -73,7 +73,7 @@ export default function Roles() {
   const fetchUsers = async () => {
     setIsLoading(true);
     try {
-      const token = getCookie("session");
+      const token = getSessionToken();
       const response = await fetch("/api/v2/identity/users", {
         credentials: "include",
         headers: {

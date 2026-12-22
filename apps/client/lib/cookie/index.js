@@ -7,11 +7,11 @@
 // return true or false
 // function to return session token 
 
-import { getCookie } from 'cookies-next';
+import { getSessionToken } from "~lib/v2-api";
 
 
 export const checkCookieExists = () => {
 
-    const access = getCookie('session'); 
+    const access = getSessionToken(); 
 
 }

@@ -26,7 +26,7 @@ import {
   ContextMenuTrigger,
 } from "@/shadcn/ui/context-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shadcn/ui/popover";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { CheckIcon, Filter, X } from "lucide-react";
 import moment from "moment";
 import Link from "~lib/router";
@@ -69,7 +69,7 @@ export default function Tickets() {
   const router = useRouter();
   const { t } = useTranslation("peppermint");
 
-  const token = getCookie("session");
+  const token = getSessionToken();
   const { data, isLoading, isSuccess, refetch } = useQuery({
     queryKey: ["allusertickets"],
     queryFn: () => getUserTickets(token),

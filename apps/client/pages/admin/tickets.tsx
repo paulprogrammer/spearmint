@@ -1,4 +1,4 @@
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import moment from "moment";
 import { useRouter } from "~lib/router";
 import React, { useMemo } from "react";
@@ -29,7 +29,7 @@ import {
 } from "@/shadcn/ui/table";
 
 const fetchALLTIckets = async () => {
-  const token = getCookie("session");
+  const token = getSessionToken();
   const res = await fetch(`/api/v2/tickets`, {
     credentials: "include",
     headers: {

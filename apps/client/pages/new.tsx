@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { useUser } from "../store/session";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { toast } from "@/shadcn/hooks/use-toast";
 import {
   Select,
@@ -28,7 +28,7 @@ const type = [
 export default function CreateTicket() {
   const { t } = useTranslation("peppermint");
   const router = useRouter();
-  const token = getCookie("session");
+  const token = getSessionToken();
   const { user } = useUser();
 
   const [name, setName] = useState("");

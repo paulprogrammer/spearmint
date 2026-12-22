@@ -1,4 +1,4 @@
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import Link from "~lib/router";
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -197,7 +197,7 @@ function UsersTable({ columns, data }) {
 }
 
 export default function UserAuthPanel() {
-  const token = getCookie("session");
+  const token = getSessionToken();
   const { data, isLoading, isError, isSuccess, refetch } = useQuery({
     queryKey: ["fetchAuthUsers"],
     queryFn: () => fetchUsers(token),

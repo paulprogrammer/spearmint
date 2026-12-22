@@ -1,7 +1,7 @@
 import { toast } from "@/shadcn/hooks/use-toast";
 import { hasAccess } from "@/shadcn/lib/hasAccess";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 
@@ -12,7 +12,7 @@ export default function Roles() {
   const router = useRouter();
 
   const fetchRoles = async () => {
-    const token = getCookie("session");
+    const token = getSessionToken();
     const response = await fetch("/api/v2/identity/roles", {
       credentials: "include",
       headers: {
@@ -36,7 +36,7 @@ export default function Roles() {
   const handleDeleteRole = async (roleId) => {
     if (!confirm("Are you sure you want to delete this role?")) return;
 
-    const token = getCookie("session");
+    const token = getSessionToken();
     await fetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
       method: "DELETE",
       credentials: "include",
@@ -49,7 +49,7 @@ export default function Roles() {
   };
 
   const handleToggleRole = async (roleId: string, isActive: boolean) => {
-    const token = getCookie("session");
+    const token = getSessionToken();
     await fetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
       method: "PATCH",
       credentials: "include",

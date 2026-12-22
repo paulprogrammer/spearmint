@@ -28,7 +28,7 @@ import {
     CommandList,
     CommandSeparator
 } from "@/shadcn/ui/command";
-import { getCookie } from "cookies-next";
+import { getSessionToken } from "~lib/v2-api";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../../store/session";
@@ -40,7 +40,7 @@ export function CommandMenu() {
   const [search, setSearch] = useState("");
   const router = useRouter();
   const { user } = useUser();
-  const token = getCookie("session") as string;
+  const token = getSessionToken() as string;
 
   // Add route change handler
   useEffect(() => {
