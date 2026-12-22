@@ -136,6 +136,7 @@ model Ticket {
   status     TicketStatus @default(needs_support)
   type       TicketType   @default(support)
   hidden     Boolean      @default(false)
+  public     Boolean      @default(false)
   createdBy  Json?
   locked     Boolean      @default(false)
   following  Json?
@@ -157,6 +158,7 @@ model Ticket {
   notifications notifications[]
 
   @@index([businessUnitId])
+  @@index([clientId, public, hidden])
 }
 
 model TimeTracking {
@@ -382,7 +384,7 @@ model knowledgeBase {
   updatedAt DateTime @default(now())
 
   title   String
-  slug    String   @unique
+  slug    String
   content String
   tags    String[]
   author  String
@@ -391,9 +393,10 @@ model knowledgeBase {
   ticketId String?
   ticket   Ticket? @relation(fields: [ticketId], references: [id])
 
-  clientId String?
-  client   Client? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
+  @@unique([clientId, slug])
   @@index([clientId, public])
 }
 

@@ -60,11 +60,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && \
     rm -rf /var/lib/apt/lists/*
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/apps/api/node_modules ./apps/api/node_modules
-COPY --from=build /app/apps/api/package.json ./apps/api/package.json
-COPY --from=build /app/apps/api/prisma.config.ts ./apps/api/prisma.config.ts
-COPY --from=build /app/apps/api/src/prisma ./apps/api/src/prisma
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/api/node_modules ./apps/api/node_modules
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/api/prisma.config.ts ./apps/api/prisma.config.ts
+COPY apps/api/src/prisma ./apps/api/src/prisma
 WORKDIR /app/apps/api
 CMD ["./node_modules/.bin/prisma", "migrate", "deploy", "--schema", "./src/prisma/schema.prisma"]
 
