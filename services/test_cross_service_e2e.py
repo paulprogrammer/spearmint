@@ -29,11 +29,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.2")
-TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
-STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
-KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
-INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
+IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.3")
+TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.8")
+STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.4")
+KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.3")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.4")
+MIGRATE_IMAGE = os.environ.get("MIGRATE_IMAGE", "localhost/spearmint-migrate:0.3.4")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 GCS_IMAGE = os.environ.get("GCS_IMAGE", "docker.io/fsouza/fake-gcs-server:latest")
 
@@ -170,144 +171,6 @@ def build_multipart(field: str, filename: str, content_type: str, payload: bytes
     return f"multipart/form-data; boundary={boundary}", body
 
 
-SCHEMA_SQL = """
-CREATE TABLE "Client" (
-  "id" TEXT PRIMARY KEY,
-  "name" TEXT NOT NULL,
-  "email" TEXT,
-  "contactName" TEXT,
-  "number" TEXT,
-  "notes" TEXT,
-  "active" BOOLEAN NOT NULL DEFAULT true,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE "BusinessUnit" (
-  "id" TEXT PRIMARY KEY,
-  "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
-  "name" TEXT NOT NULL,
-  "slug" TEXT NOT NULL UNIQUE,
-  "active" BOOLEAN NOT NULL DEFAULT true,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE "Role" (
-  "id" TEXT PRIMARY KEY,
-  "name" TEXT NOT NULL UNIQUE,
-  "description" TEXT,
-  "permissions" JSONB[],
-  "isDefault" BOOLEAN NOT NULL DEFAULT false,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE "User" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "name" TEXT NOT NULL,
-  "email" TEXT NOT NULL UNIQUE,
-  "isAdmin" BOOLEAN NOT NULL DEFAULT false,
-  "language" TEXT DEFAULT 'en',
-  "notify_ticket_created" BOOLEAN NOT NULL DEFAULT true,
-  "notify_ticket_status_changed" BOOLEAN NOT NULL DEFAULT true,
-  "notify_ticket_comments" BOOLEAN NOT NULL DEFAULT true,
-  "notify_ticket_assigned" BOOLEAN NOT NULL DEFAULT true,
-  "firstLogin" BOOLEAN NOT NULL DEFAULT true,
-  "external_user" BOOLEAN NOT NULL DEFAULT false
-);
-CREATE TABLE "_RoleToUser" (
-  "A" TEXT NOT NULL REFERENCES "Role"("id") ON DELETE CASCADE,
-  "B" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
-  UNIQUE ("A", "B")
-);
-CREATE TABLE "UserBusinessUnit" (
-  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
-  "businessUnitId" TEXT NOT NULL REFERENCES "BusinessUnit"("id") ON DELETE CASCADE,
-  "source" TEXT NOT NULL DEFAULT 'manual',
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY ("userId", "businessUnitId")
-);
-CREATE TABLE "Ticket" (
-  "id" TEXT PRIMARY KEY,
-  "title" TEXT NOT NULL,
-  "email" TEXT,
-  "businessUnitId" TEXT REFERENCES "BusinessUnit"("id") ON DELETE SET NULL,
-  "isComplete" BOOLEAN NOT NULL DEFAULT false,
-  "priority" TEXT NOT NULL DEFAULT 'Low',
-  "fromImap" BOOLEAN NOT NULL DEFAULT false
-);
-CREATE TABLE "TicketFile" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "filename" TEXT NOT NULL,
-  "path" TEXT NOT NULL,
-  "mime" TEXT NOT NULL,
-  "encoding" TEXT NOT NULL,
-  "size" INTEGER NOT NULL,
-  "ticketId" TEXT NOT NULL REFERENCES "Ticket"("id") ON DELETE CASCADE,
-  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE
-);
-CREATE TABLE "knowledgeBase" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "title" TEXT NOT NULL,
-  "slug" TEXT NOT NULL UNIQUE,
-  "content" TEXT NOT NULL,
-  "tags" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
-  "author" TEXT NOT NULL,
-  "public" BOOLEAN NOT NULL DEFAULT false,
-  "ticketId" TEXT
-);
-CREATE TABLE "Notes" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "title" TEXT NOT NULL,
-  "note" TEXT NOT NULL,
-  "Favourited" BOOLEAN NOT NULL DEFAULT false,
-  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE
-);
-CREATE TABLE "EmailQueue" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "name" TEXT NOT NULL,
-  "username" TEXT NOT NULL DEFAULT '',
-  "password" TEXT,
-  "hostname" TEXT NOT NULL DEFAULT '',
-  "tls" BOOLEAN NOT NULL DEFAULT true,
-  "active" BOOLEAN NOT NULL DEFAULT true,
-  "teams" JSONB,
-  "serviceType" TEXT NOT NULL DEFAULT 'imap'
-);
-CREATE TYPE "Hook" AS ENUM ('ticket_created', 'ticket_status_changed', 'ticket_comment_added', 'ticket_transferred');
-CREATE TABLE "Webhooks" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "name" TEXT NOT NULL,
-  "url" TEXT NOT NULL,
-  "type" "Hook" NOT NULL,
-  "active" BOOLEAN NOT NULL DEFAULT true,
-  "secret" TEXT,
-  "createdBy" TEXT NOT NULL
-);
-CREATE TABLE "notifications" (
-  "id" TEXT PRIMARY KEY,
-  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "read" BOOLEAN NOT NULL DEFAULT false,
-  "text" TEXT NOT NULL,
-  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
-  "ticketId" TEXT
-);
-
-INSERT INTO "User" ("id", "name", "email", "isAdmin", "external_user", "firstLogin") VALUES
-  ('u-staff', 'Support Staff', 'staff@barefootcoders.com', false, false, false);
-"""
-
-
 def start_mock_idp(iap_jwk: dict, oidc_jwk: dict, oidc_pem: str):
     code_map = {}
 
@@ -424,10 +287,21 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
             ).returncode == 0:
                 break
             time.sleep(0.2)
+        db_url = f"postgresql://postgres:testpass@127.0.0.1:{cls.pg_port}/spearmint"
         subprocess.run(
-            ["podman", "exec", "-i", cls.pg_cid, "psql", "-h", "127.0.0.1", "-p", str(cls.pg_port), "-U", "postgres", "-d", "spearmint", "-v", "ON_ERROR_STOP=1"],
-            input=SCHEMA_SQL,
-            text=True,
+            ["podman", "run", "--rm", "--network", "host", "-e", f"DATABASE_URL={db_url}", MIGRATE_IMAGE],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            [
+                "podman", "exec", "-i", cls.pg_cid, "psql", "-h", "127.0.0.1", "-p", str(cls.pg_port),
+                "-U", "postgres", "-d", "spearmint", "-v", "ON_ERROR_STOP=1",
+                "-c",
+                """INSERT INTO "User" ("id", "name", "email", "password", "isAdmin", "external_user", "firstLogin", "createdAt", "updatedAt")
+                   VALUES ('u-staff', 'Support Staff', 'staff@barefootcoders.com', '!sso-only', false, false, false, NOW(), NOW())
+                   ON CONFLICT ("email") DO NOTHING;""",
+            ],
             check=True,
             stdout=subprocess.DEVNULL,
         )
@@ -439,7 +313,6 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
         )
         assert st in (200, 201), f"Bucket create failed: {st} {body}"
 
-        db_url = f"postgresql://postgres:testpass@127.0.0.1:{cls.pg_port}/spearmint"
         common_auth_env = [
             "-e", f"DATABASE_URL={db_url}",
             "-e", f"IAP_AUDIENCE={IAP_AUD}",
@@ -653,7 +526,10 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
         bu_beta = json.loads(body)["businessUnits"][0]["id"]
 
         # Seed one ticket in each tenant's Business Unit
-        self.psql(f"INSERT INTO \"Ticket\" (\"id\", \"title\", \"businessUnitId\") VALUES ('t-acme', 'Acme issue', '{bu_acme}'), ('t-beta', 'Beta issue', '{bu_beta}');")
+        self.psql(
+            f"INSERT INTO \"Ticket\" (\"id\", \"title\", \"priority\", \"isComplete\", \"fromImap\", \"businessUnitId\", \"createdAt\", \"updatedAt\") "
+            f"VALUES ('t-acme', 'Acme issue', 'normal', false, false, '{bu_acme}', NOW(), NOW()), ('t-beta', 'Beta issue', 'normal', false, false, '{bu_beta}', NOW(), NOW());"
+        )
 
         # 4. Unassigned external user fails closed in Identity -> still blocked on Tenancy & Storage
         self.code_map["code-nobody"] = {"sub": "oidc:nobody", "email": "nobody@external.io", "groups": ["bu:unknown"]}
@@ -754,19 +630,40 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
         self.assertEqual(http_req(f"{self.st_base}/api/v2/storage/files/{acme_file_id}", method="DELETE", headers=hdr_alice)[0], 403)
         self.assertEqual(http_req(f"{self.st_base}/api/v2/storage/files/{acme_file_id}", method="DELETE", headers=hdr_staff)[0], 204)
 
-        # 10. Knowledge service: external Alice blocked from staff KB/notebooks (403); staff publishes article -> public 200;
-        #     personal notebooks stay isolated between admin and staff
+        # 10. Knowledge service: external Alice blocked from staff KB/notebooks (403); staff publishes CNAME-scoped article ->
+        #     public 200 on Acme host, 404 on unknown/Beta host; personal notebooks stay isolated between admin and staff
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/articles", headers=hdr_alice)[0], 403)
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/notebooks", headers=hdr_alice)[0], 403)
+        st, _, dom_body = http_req(
+            f"{self.ten_base}/api/v2/tenancy/clients/{acme_client_id}/domains",
+            method="POST",
+            headers={**hdr_admin, "Content-Type": "application/json"},
+            data=json.dumps({"hostname": "kb.acme.example", "surface": "both"}).encode(),
+        )
+        self.assertEqual(st, 201)
+        acme_dom_id = json.loads(dom_body)["id"]
+        self.assertEqual(
+            http_req(
+                f"{self.ten_base}/api/v2/tenancy/domains/{acme_dom_id}/override-verify",
+                method="POST",
+                headers={**hdr_admin, "Content-Type": "application/json"},
+                data=json.dumps({"reason": "Cross-service E2E verification"}).encode(),
+            )[0],
+            200,
+        )
+        acme_host = {"X-Forwarded-Host": "kb.acme.example"}
+        beta_host = {"X-Forwarded-Host": "kb.beta.example"}
         st, _, body = http_req(
             f"{self.kb_base}/api/v2/knowledge/articles",
             method="POST",
             headers={**hdr_staff, "Content-Type": "application/json"},
-            data=json.dumps({"title": "SSO Troubleshooting", "body": "Clear cookies", "published": False}).encode(),
+            data=json.dumps(
+                {"clientId": acme_client_id, "title": "SSO Troubleshooting", "body": "Clear cookies", "published": False}
+            ).encode(),
         )
-        self.assertEqual(st, 201)
+        self.assertEqual(st, 201, f"Create KB article failed: {st} {body}")
         art_id = json.loads(body)["id"]
-        self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/public/articles/sso-troubleshooting")[0], 404)
+        self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/public/articles/sso-troubleshooting", headers=acme_host)[0], 404)
         self.assertEqual(
             http_req(
                 f"{self.kb_base}/api/v2/knowledge/articles/{art_id}",
@@ -776,9 +673,22 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
             )[0],
             200,
         )
-        self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/public/articles/sso-troubleshooting")[0], 200)
+        self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/public/articles/sso-troubleshooting", headers=acme_host)[0], 200)
+        self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/public/articles/sso-troubleshooting", headers=beta_host)[0], 404)
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/articles/{art_id}", method="DELETE", headers=hdr_staff)[0], 403)
         self.assertEqual(http_req(f"{self.kb_base}/api/v2/knowledge/articles/{art_id}", method="DELETE", headers=hdr_admin)[0], 204)
+
+        # Personal notebook isolation between admin and staff
+        st, _, nb_body = http_req(
+            f"{self.kb_base}/api/v2/knowledge/notebooks",
+            method="POST",
+            headers={**hdr_admin, "Content-Type": "application/json"},
+            data=json.dumps({"title": "Admin Private Notes", "note": "Secret"}).encode(),
+        )
+        self.assertEqual(st, 201)
+        nb_id = json.loads(nb_body)["id"]
+        staff_nbs = json.loads(http_req(f"{self.kb_base}/api/v2/knowledge/notebooks", headers=hdr_staff)[2]).get("items", [])
+        self.assertNotIn(nb_id, [n["id"] for n in staff_nbs])
 
         # 11. Integrations service: admin-only email sources & webhooks, plus per-user isolated notifications
         self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/email-sources", headers=hdr_staff)[0], 403)
@@ -794,7 +704,10 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
         self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/email-sources/{src_id}/poll", method="POST", headers=hdr_admin)[0], 202)
 
         alice_uid = self.psql("SELECT \"id\" FROM \"User\" WHERE email = 'alice@acme.com'")
-        self.psql(f"INSERT INTO \"notifications\" (\"id\", \"text\", \"read\", \"userId\", \"ticketId\") VALUES ('n-xsvc-1', 'Your Acme ticket was updated', false, '{alice_uid}', 't-acme');")
+        self.psql(
+            f"INSERT INTO \"notifications\" (\"id\", \"text\", \"read\", \"userId\", \"ticketId\", \"createdAt\", \"updatedAt\") "
+            f"VALUES ('n-xsvc-1', 'Your Acme ticket was updated', false, '{alice_uid}', 't-acme', NOW(), NOW());"
+        )
         # Cross-user Bob gets 404 trying to mark Alice's notification read; Alice sees unreadCount=1 -> 204 -> unreadCount=0
         self.assertEqual(http_req(f"{self.int_base}/api/v2/integrations/notifications/n-xsvc-1/read", method="POST", headers=hdr_bob)[0], 404)
         self.assertEqual(json.loads(http_req(f"{self.int_base}/api/v2/integrations/notifications", headers=hdr_alice)[2])["unreadCount"], 1)
