@@ -556,6 +556,24 @@ model PlatformConfig {
   telemetrySampleRate         Float    @default(1.0)
 }
 
+model ApprovedConnector {
+  id           String   @id @default(uuid())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Extensible channel (e.g. "email", "sms", "richmessage", "robocall")
+  channel      String
+  // Free-form target adapter identifier (e.g. "smtp", "gmail", "mailgun", "sendgrid", "twilio", "whatsapp")
+  provider     String
+  displayName  String
+  description  String?
+  configSchema Json     @default("{}")
+  enabled      Boolean  @default(true)
+
+  @@unique([channel, provider])
+  @@index([channel, enabled])
+}
+
 model ClientBrand {
   id                   String   @id @default(uuid())
   createdAt            DateTime @default(now())

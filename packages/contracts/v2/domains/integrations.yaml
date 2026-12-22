@@ -262,6 +262,328 @@ paths:
         "404":
           $ref: "../common/problem-details.yaml#/components/responses/NotFound"
 
+  /message-routes:
+    get:
+      operationId: listAllMessageRoutes
+      summary: List outbound messaging channel routes (platform defaults and per-Client overrides)
+      x-access: admin
+      x-permission: messaging::read
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - name: clientId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: channel
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Outbound message channel routes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRouteListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createPlatformMessageRoute
+      summary: Create a global default outbound messaging channel route (validated against /api/v2/admin/connectors)
+      x-access: admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMessageChannelRouteRequest"
+      responses:
+        "201":
+          description: Created message channel route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRoute"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /clients/{clientId}/message-routes:
+    get:
+      operationId: listClientMessageRoutes
+      summary: List outbound messaging channel route overrides for a Client
+      x-access: tenant_admin
+      x-permission: messaging::read
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client message channel routes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRouteListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createClientMessageRoute
+      summary: Configure a tenant-specific outbound messaging channel route (provider must be enabled in /api/v2/admin/connectors)
+      x-access: tenant_admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMessageChannelRouteRequest"
+      responses:
+        "201":
+          description: Created client message channel route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRoute"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /message-routes/{routeId}:
+    patch:
+      operationId: updateMessageRoute
+      summary: Update an outbound messaging channel route
+      x-access: tenant_admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/RouteIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMessageChannelRouteRequest"
+      responses:
+        "200":
+          description: Updated message channel route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRoute"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteMessageRoute
+      summary: Delete an outbound messaging channel route
+      x-access: tenant_admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/RouteIdParam"
+      responses:
+        "204":
+          description: Message channel route deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /outbox:
+    get:
+      operationId: listOutboundMessages
+      summary: Inspect outbound messaging queue entries (admin operational oversight)
+      x-access: admin
+      x-permission: messaging::read
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/OutboxStatus"
+        - name: channel
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: clientId
+          in: query
+          required: false
+          schema:
+            type: string
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Outbound message queue items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutboundMessageListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /outbox/lease:
+    post:
+      operationId: leaseOutboundMessages
+      summary: Lease a batch of due outbound messages via FOR UPDATE SKIP LOCKED for a target delivery adapter worker
+      x-access: worker
+      x-permission: outbox::lease
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LeaseOutboxRequest"
+      responses:
+        "200":
+          description: Leased outbound messages with resolved channel route and providerConfig
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LeasedOutboundMessageListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /outbox/{messageId}/ack:
+    post:
+      operationId: ackOutboundMessage
+      summary: Mark a leased outbound message as delivered
+      x-access: worker
+      x-permission: outbox::lease
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/MessageIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                providerMessageId:
+                  type: string
+      responses:
+        "204":
+          description: Message acknowledged as delivered
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /outbox/{messageId}/nack:
+    post:
+      operationId: nackOutboundMessage
+      summary: Release a failed outbound message for exponential-backoff retry or move to dead_letter
+      x-access: worker
+      x-permission: outbox::lease
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/MessageIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - error
+              properties:
+                error:
+                  type: string
+                  maxLength: 2000
+                retryAfterSeconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 86400
+                deadLetter:
+                  type: boolean
+                  default: false
+      responses:
+        "204":
+          description: Message rescheduled or moved to dead_letter
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /outbox/{messageId}/retry:
+    post:
+      operationId: retryOutboundMessage
+      summary: Manually re-queue a failed or dead_letter outbound message (platform admin)
+      x-access: admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/MessageIdParam"
+      responses:
+        "200":
+          description: Message reset to pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutboundMessage"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -270,6 +592,24 @@ components:
   parameters:
     SourceIdParam:
       name: sourceId
+      in: path
+      required: true
+      schema:
+        type: string
+    ClientIdParam:
+      name: clientId
+      in: path
+      required: true
+      schema:
+        type: string
+    RouteIdParam:
+      name: routeId
+      in: path
+      required: true
+      schema:
+        type: string
+    MessageIdParam:
+      name: messageId
       in: path
       required: true
       schema:
@@ -413,3 +753,222 @@ components:
         createdAt:
           type: string
           format: date-time
+
+    OutboxStatus:
+      type: string
+      enum:
+        - pending
+        - leased
+        - delivered
+        - failed
+        - dead_letter
+
+    MessageChannelRoute:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - channel
+        - provider
+        - providerConfig
+        - priority
+        - active
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type:
+            - string
+            - "null"
+        channel:
+          type: string
+        provider:
+          type: string
+        providerConfig:
+          type: object
+          additionalProperties: true
+        priority:
+          type: integer
+          default: 100
+        active:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    MessageChannelRouteListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageChannelRoute"
+
+    CreateMessageChannelRouteRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - channel
+        - provider
+      properties:
+        channel:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9_\\-]+$"
+        provider:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9_\\-]+$"
+        providerConfig:
+          type: object
+          additionalProperties: true
+          default: {}
+        priority:
+          type: integer
+          default: 100
+        active:
+          type: boolean
+          default: true
+
+    UpdateMessageChannelRouteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        provider:
+          type: string
+          minLength: 1
+          maxLength: 64
+        providerConfig:
+          type: object
+          additionalProperties: true
+        priority:
+          type: integer
+        active:
+          type: boolean
+
+    OutboundMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - channel
+        - eventType
+        - recipient
+        - templateKey
+        - payload
+        - status
+        - attempts
+        - maxAttempts
+        - nextAttemptAt
+        - createdAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type:
+            - string
+            - "null"
+        channel:
+          type: string
+        eventType:
+          type: string
+        recipient:
+          type: string
+        templateKey:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        status:
+          $ref: "#/components/schemas/OutboxStatus"
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        nextAttemptAt:
+          type: string
+          format: date-time
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+        traceparent:
+          type:
+            - string
+            - "null"
+        lastError:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+
+    OutboundMessageListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutboundMessage"
+
+    LeaseOutboxRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - workerId
+        - channel
+        - provider
+      properties:
+        workerId:
+          type: string
+        channel:
+          type: string
+        provider:
+          type: string
+        batchSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+        leaseSeconds:
+          type: integer
+          minimum: 10
+          maximum: 600
+          default: 60
+
+    LeasedOutboundMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - message
+        - route
+      properties:
+        message:
+          $ref: "#/components/schemas/OutboundMessage"
+        route:
+          $ref: "#/components/schemas/MessageChannelRoute"
+
+    LeasedOutboundMessageListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LeasedOutboundMessage"

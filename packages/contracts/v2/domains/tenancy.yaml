@@ -351,6 +351,324 @@ paths:
         "404":
           $ref: "../common/problem-details.yaml#/components/responses/NotFound"
 
+  /resolve:
+    get:
+      operationId: resolveWhiteLabelContext
+      summary: Resolve hostname (CNAME) to active Client white-label skin, default BU, Authentik auth flow, KB scope, and OTEL passthrough config
+      x-access: public
+      tags:
+        - white-label
+      parameters:
+        - name: host
+          in: query
+          required: false
+          description: Optional hostname override (defaults to X-Forwarded-Host / Host request header).
+          schema:
+            type: string
+            maxLength: 253
+      responses:
+        "200":
+          description: Resolved white-label tenant context (falls back to global PlatformConfig defaults when unmatched)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolvedTenantContext"
+
+  /clients/{clientId}/brand:
+    get:
+      operationId: getClientBrand
+      summary: Retrieve 1:1 white-label brand configuration for a Client (falls back to platform defaults if unset)
+      x-access: tenant_admin
+      x-permission: brand::read
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client brand configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientBrand"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    put:
+      operationId: upsertClientBrand
+      summary: Create or update 1:1 white-label skin and Authentik OIDC overrides for a Client
+      x-access: tenant_admin
+      x-permission: brand::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertClientBrandRequest"
+      responses:
+        "200":
+          description: Saved client brand configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientBrand"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteClientBrand
+      summary: Remove custom client brand override and revert Client to global platform defaults
+      x-access: tenant_admin
+      x-permission: brand::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "204":
+          description: Client brand override removed
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /domains:
+    get:
+      operationId: listAllCustomDomains
+      summary: List all custom CNAME domains across all tenants (platform admin oversight)
+      x-access: admin
+      x-permission: domain::read
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - name: clientId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/DomainStatus"
+      responses:
+        "200":
+          description: List of custom domains
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomainListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /clients/{clientId}/domains:
+    get:
+      operationId: listClientCustomDomains
+      summary: List custom CNAME domains bound to a specific Client
+      x-access: tenant_admin
+      x-permission: domain::read
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client custom domains
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomainListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createClientCustomDomain
+      summary: Register a new custom CNAME domain for a Client (starts in pending status with DNS verification token)
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCustomDomainRequest"
+      responses:
+        "201":
+          description: Created pending custom domain with DNS TXT/CNAME verification instructions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /domains/{domainId}:
+    patch:
+      operationId: updateCustomDomain
+      summary: Update custom domain default Business Unit, surface, or active toggle
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCustomDomainRequest"
+      responses:
+        "200":
+          description: Updated custom domain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteCustomDomain
+      summary: Remove a custom CNAME domain binding
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      responses:
+        "204":
+          description: Custom domain deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /domains/{domainId}/verify:
+    post:
+      operationId: verifyCustomDomainDns
+      summary: Self-service DNS TXT/CNAME verification check; promotes domain to verified/active on match
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      responses:
+        "200":
+          description: Updated domain verification state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+        "422":
+          description: DNS record not yet propagated or verification token mismatch
+          content:
+            application/problem+json:
+              schema:
+                $ref: "../common/problem-details.yaml#/components/schemas/ProblemDetails"
+
+  /domains/{domainId}/override-verify:
+    post:
+      operationId: overrideVerifyCustomDomain
+      summary: Platform admin override to force-verify and activate a custom domain (emits audit OTEL span)
+      x-access: admin
+      x-permission: domain::override
+      security:
+        - bearerAuth: []
+      tags:
+        - white-label
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "200":
+          description: Force-verified and activated custom domain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -365,6 +683,12 @@ components:
         type: string
     BusinessUnitIdParam:
       name: businessUnitId
+      in: path
+      required: true
+      schema:
+        type: string
+    DomainIdParam:
+      name: domainId
       in: path
       required: true
       schema:
@@ -595,3 +919,268 @@ components:
           type: string
           maxLength: 120
       description: Provide either userId for an existing user, or email (with optional name) to pre-stage an external user.
+
+    DomainSurface:
+      type: string
+      enum:
+        - portal
+        - kb
+        - both
+
+    DomainStatus:
+      type: string
+      enum:
+        - pending
+        - verified
+        - active
+        - disabled
+
+    AuthFlowConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - localLoginEnabled
+        - oidc
+      properties:
+        localLoginEnabled:
+          type: boolean
+          const: false
+        iapEnabled:
+          type: boolean
+        iapLoginUrl:
+          type:
+            - string
+            - "null"
+        oidc:
+          type: object
+          additionalProperties: false
+          required:
+            - issuer
+            - clientId
+            - authorizationUrl
+            - buttonLabel
+          properties:
+            issuer:
+              type: string
+            clientId:
+              type: string
+            authorizationUrl:
+              type: string
+            buttonLabel:
+              type: string
+
+    ResolvedTenantContext:
+      type: object
+      additionalProperties: false
+      required:
+        - hostname
+        - matchedDomain
+        - surface
+        - brand
+        - auth
+        - kbScope
+        - telemetry
+      properties:
+        hostname:
+          type: string
+        matchedDomain:
+          type: boolean
+        clientId:
+          type:
+            - string
+            - "null"
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+        brand:
+          $ref: "./admin.yaml#/components/schemas/BrandSkin"
+        auth:
+          $ref: "#/components/schemas/AuthFlowConfig"
+        kbScope:
+          type: object
+          additionalProperties: false
+          required:
+            - includeGlobal
+          properties:
+            includeGlobal:
+              type: boolean
+            clientId:
+              type:
+                - string
+                - "null"
+        telemetry:
+          $ref: "./admin.yaml#/components/schemas/TelemetryConfig"
+
+    ClientBrand:
+      type: object
+      additionalProperties: false
+      required:
+        - clientId
+        - skin
+        - updatedAt
+      properties:
+        clientId:
+          type: string
+        skin:
+          $ref: "./admin.yaml#/components/schemas/BrandSkin"
+        oidcIssuer:
+          type:
+            - string
+            - "null"
+        oidcClientId:
+          type:
+            - string
+            - "null"
+        oidcAuthorizationUrl:
+          type:
+            - string
+            - "null"
+        oidcButtonLabel:
+          type:
+            - string
+            - "null"
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpsertClientBrandRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - skin
+      properties:
+        skin:
+          $ref: "./admin.yaml#/components/schemas/BrandSkin"
+        oidcIssuer:
+          type:
+            - string
+            - "null"
+        oidcClientId:
+          type:
+            - string
+            - "null"
+        oidcAuthorizationUrl:
+          type:
+            - string
+            - "null"
+        oidcButtonLabel:
+          type:
+            - string
+            - "null"
+
+    CustomDomain:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - clientId
+        - hostname
+        - surface
+        - status
+        - verificationToken
+        - dnsInstructions
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        hostname:
+          type: string
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+        status:
+          $ref: "#/components/schemas/DomainStatus"
+        verificationToken:
+          type: string
+        verifiedBy:
+          type:
+            - string
+            - "null"
+          enum:
+            - dns
+            - admin_override
+            - null
+        overrideReason:
+          type:
+            - string
+            - "null"
+        verifiedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+        dnsInstructions:
+          type: object
+          additionalProperties: false
+          required:
+            - txtHost
+            - txtValue
+            - cnameTarget
+          properties:
+            txtHost:
+              type: string
+            txtValue:
+              type: string
+            cnameTarget:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CustomDomainListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomDomain"
+
+    CreateCustomDomainRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - hostname
+      properties:
+        hostname:
+          type: string
+          minLength: 3
+          maxLength: 253
+          pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+          default: both
+
+    UpdateCustomDomainRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+        status:
+          type: string
+          enum:
+            - active
+            - disabled

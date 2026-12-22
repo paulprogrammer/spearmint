@@ -86,6 +86,20 @@ paths:
     $ref: "./domains/tenancy.yaml#/paths/~1business-units~1{businessUnitId}~1members"
   /api/v2/tenancy/business-units/{businessUnitId}/members/{userId}:
     $ref: "./domains/tenancy.yaml#/paths/~1business-units~1{businessUnitId}~1members~1{userId}"
+  /api/v2/tenancy/resolve:
+    $ref: "./domains/tenancy.yaml#/paths/~1resolve"
+  /api/v2/tenancy/clients/{clientId}/brand:
+    $ref: "./domains/tenancy.yaml#/paths/~1clients~1{clientId}~1brand"
+  /api/v2/tenancy/domains:
+    $ref: "./domains/tenancy.yaml#/paths/~1domains"
+  /api/v2/tenancy/clients/{clientId}/domains:
+    $ref: "./domains/tenancy.yaml#/paths/~1clients~1{clientId}~1domains"
+  /api/v2/tenancy/domains/{domainId}:
+    $ref: "./domains/tenancy.yaml#/paths/~1domains~1{domainId}"
+  /api/v2/tenancy/domains/{domainId}/verify:
+    $ref: "./domains/tenancy.yaml#/paths/~1domains~1{domainId}~1verify"
+  /api/v2/tenancy/domains/{domainId}/override-verify:
+    $ref: "./domains/tenancy.yaml#/paths/~1domains~1{domainId}~1override-verify"
 
   # Tickets domain
   /api/v2/tickets:
@@ -142,40 +156,30 @@ paths:
     $ref: "./domains/integrations.yaml#/paths/~1notifications"
   /api/v2/integrations/notifications/{notificationId}/read:
     $ref: "./domains/integrations.yaml#/paths/~1notifications~1{notificationId}~1read"
+  /api/v2/integrations/message-routes:
+    $ref: "./domains/integrations.yaml#/paths/~1message-routes"
+  /api/v2/integrations/clients/{clientId}/message-routes:
+    $ref: "./domains/integrations.yaml#/paths/~1clients~1{clientId}~1message-routes"
+  /api/v2/integrations/message-routes/{routeId}:
+    $ref: "./domains/integrations.yaml#/paths/~1message-routes~1{routeId}"
+  /api/v2/integrations/outbox:
+    $ref: "./domains/integrations.yaml#/paths/~1outbox"
+  /api/v2/integrations/outbox/lease:
+    $ref: "./domains/integrations.yaml#/paths/~1outbox~1lease"
+  /api/v2/integrations/outbox/{messageId}/ack:
+    $ref: "./domains/integrations.yaml#/paths/~1outbox~1{messageId}~1ack"
+  /api/v2/integrations/outbox/{messageId}/nack:
+    $ref: "./domains/integrations.yaml#/paths/~1outbox~1{messageId}~1nack"
+  /api/v2/integrations/outbox/{messageId}/retry:
+    $ref: "./domains/integrations.yaml#/paths/~1outbox~1{messageId}~1retry"
 
-  # Admin & White-Label Platform domain
-  /api/v2/admin/resolve:
-    $ref: "./domains/admin.yaml#/paths/~1resolve"
+  # Platform Admin Control Plane domain
   /api/v2/admin/platform:
     $ref: "./domains/admin.yaml#/paths/~1platform"
-  /api/v2/admin/clients/{clientId}/brand:
-    $ref: "./domains/admin.yaml#/paths/~1clients~1{clientId}~1brand"
-  /api/v2/admin/domains:
-    $ref: "./domains/admin.yaml#/paths/~1domains"
-  /api/v2/admin/clients/{clientId}/domains:
-    $ref: "./domains/admin.yaml#/paths/~1clients~1{clientId}~1domains"
-  /api/v2/admin/domains/{domainId}:
-    $ref: "./domains/admin.yaml#/paths/~1domains~1{domainId}"
-  /api/v2/admin/domains/{domainId}/verify:
-    $ref: "./domains/admin.yaml#/paths/~1domains~1{domainId}~1verify"
-  /api/v2/admin/domains/{domainId}/override-verify:
-    $ref: "./domains/admin.yaml#/paths/~1domains~1{domainId}~1override-verify"
-  /api/v2/admin/message-routes:
-    $ref: "./domains/admin.yaml#/paths/~1message-routes"
-  /api/v2/admin/clients/{clientId}/message-routes:
-    $ref: "./domains/admin.yaml#/paths/~1clients~1{clientId}~1message-routes"
-  /api/v2/admin/message-routes/{routeId}:
-    $ref: "./domains/admin.yaml#/paths/~1message-routes~1{routeId}"
-  /api/v2/admin/outbox:
-    $ref: "./domains/admin.yaml#/paths/~1outbox"
-  /api/v2/admin/outbox/lease:
-    $ref: "./domains/admin.yaml#/paths/~1outbox~1lease"
-  /api/v2/admin/outbox/{messageId}/ack:
-    $ref: "./domains/admin.yaml#/paths/~1outbox~1{messageId}~1ack"
-  /api/v2/admin/outbox/{messageId}/nack:
-    $ref: "./domains/admin.yaml#/paths/~1outbox~1{messageId}~1nack"
-  /api/v2/admin/outbox/{messageId}/retry:
-    $ref: "./domains/admin.yaml#/paths/~1outbox~1{messageId}~1retry"
+  /api/v2/admin/connectors:
+    $ref: "./domains/admin.yaml#/paths/~1connectors"
+  /api/v2/admin/connectors/{connectorId}:
+    $ref: "./domains/admin.yaml#/paths/~1connectors~1{connectorId}"
 
 components:
   securitySchemes:
