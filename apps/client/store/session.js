@@ -1,8 +1,7 @@
 // UserContext.js
-import { deleteCookie } from "cookies-next";
 import { useRouter } from "~lib/router";
 import { createContext, useContext, useEffect, useState } from "react";
-import { v2Json } from "~lib/v2-api";
+import { clearSessionToken, v2Json } from "~lib/v2-api";
 
 const UserContext = createContext();
 
@@ -28,7 +27,7 @@ export const SessionProvider = ({ children }) => {
       }
     } catch (error) {
       if (error?.code === "no_business_unit") {
-        deleteCookie("session", { path: "/" });
+        clearSessionToken();
         router.push("/auth/login?error=no_business_unit");
       } else {
         console.error("Error fetching user profile:", error);

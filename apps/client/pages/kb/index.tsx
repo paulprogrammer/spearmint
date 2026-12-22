@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useBrand } from "../../store/brand";
+import { useOptionalSession } from "../../lib/use-optional-session";
 
 interface PublicArticle {
   id: string;
@@ -18,6 +19,7 @@ interface PublicArticle {
 
 export default function PublicKnowledgeBasePage() {
   const { resolved } = useBrand();
+  const { user } = useOptionalSession();
   const [search, setSearch] = useState("");
   const [selectedTag, setSelectedTag] = useState<string>("");
 
@@ -82,13 +84,32 @@ export default function PublicKnowledgeBasePage() {
               <Link to="/public-tickets" className="text-muted-foreground hover:underline">
                 Public Tickets
               </Link>
-              <Link
-                to="/auth/login"
-                className="rounded-md px-3 py-1.5 text-white font-medium"
-                style={{ backgroundColor: resolved.brand.primaryColor }}
-              >
-                Sign In
-              </Link>
+              {user ? (
+                <>
+                  <Link
+                    to={user.isExternal ? "/portal" : "/"}
+                    className="text-muted-foreground hover:underline"
+                  >
+                    Dashboard
+                  </Link>
+                  <Link
+                    to={user.isExternal ? "/portal/new" : "/new"}
+                    className="rounded-md px-3 py-1.5 text-white font-medium"
+                    style={{ backgroundColor: resolved.brand.primaryColor }}
+                    data-testid="kb-submit-ticket-btn"
+                  >
+                    Submit Ticket
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  to="/auth/login"
+                  className="rounded-md px-3 py-1.5 text-white font-medium"
+                  style={{ backgroundColor: resolved.brand.primaryColor }}
+                >
+                  Sign In
+                </Link>
+              )}
             </nav>
           </div>
           <div>

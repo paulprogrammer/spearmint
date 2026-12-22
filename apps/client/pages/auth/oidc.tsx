@@ -1,60 +1,52 @@
-import { setCookie } from "cookies-next";
+import { setSessionToken } from "../../lib/v2-api";
 import { useRouter } from "~lib/router";
 import { useEffect } from "react";
 
-export default function Login() {
+// Prevent React StrictMode double-mount from exchanging the single-use OIDC code twice
+const exchangedCodes = new Set<string>();
+
+export default function OidcCallbackPage() {
   const router = useRouter();
 
-  async function check() {
-    // Wait until Next.js has fully hydrated router.query from the URL.
-    // Without this, query params are empty on the first render and the
-    // callback fires with no code/state, producing a 400 from the API.
-    if (!router.isReady) return;
-    if (!router.query.code) return;
-
-    try {
-      const res = await fetch(`/api/v2/identity/auth/oidc/callback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: String(router.query.code),
-          state: String(router.query.state ?? ""),
-        }),
-      });
-      const sso = await res.json();
-
-      if (!res.ok || !sso.token) {
-        const errorParam =
-          sso.code || (res.status >= 500 ? "oidc_error" : "account_not_found");
-        router.push(`/auth/login?error=${encodeURIComponent(errorParam)}`);
-      } else {
-        setandRedirect(
-          sso.token,
-          Boolean(sso.user?.firstLogin),
-          Boolean(sso.user?.isExternal)
-        );
-      }
-    } catch {
-      router.push("/auth/login?error=oidc_error");
-    }
-  }
-
-  function setandRedirect(
-    token: string,
-    onboarding: boolean,
-    isExternal: boolean
-  ) {
-    setCookie("session", token, { maxAge: 60 * 6 * 24, path: "/" });
-    if (isExternal) {
-      router.push("/portal");
-      return;
-    }
-    router.push(onboarding ? "/onboarding" : "/");
-  }
-
   useEffect(() => {
-    check();
-  }, [router.isReady, router.query]);
+    if (!router.isReady) return;
+    const code = router.query.code ? String(router.query.code) : "";
+    const state = router.query.state ? String(router.query.state) : "";
+    if (!code) return;
+    if (exchangedCodes.has(code)) return;
+    exchangedCodes.add(code);
 
-  return <div></div>;
+    (async () => {
+      try {
+        const res = await fetch(`/api/v2/identity/auth/oidc/callback`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, state }),
+        });
+        const sso = await res.json().catch(() => ({}));
+
+        if (!res.ok || !sso.token) {
+          const errorParam =
+            sso.code || (res.status >= 500 ? "oidc_error" : "account_not_found");
+          window.location.replace(
+            `/auth/login?error=${encodeURIComponent(errorParam)}`
+          );
+          return;
+        }
+
+        setSessionToken(sso.token);
+        const dest = sso.user?.isExternal ? "/portal" : "/";
+        window.location.replace(dest);
+      } catch {
+        window.location.replace("/auth/login?error=oidc_error");
+      }
+    })();
+  }, [router.isReady, router.query.code, router.query.state]);
+
+  return (
+    <div className="flex h-screen items-center justify-center text-sm text-muted-foreground">
+      Completing sign-in...
+    </div>
+  );
 }

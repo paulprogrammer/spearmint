@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useBrand } from "../../store/brand";
+import { useOptionalSession } from "../../lib/use-optional-session";
 
 interface PublicTicketSummary {
   id: string;
@@ -17,6 +18,7 @@ interface PublicTicketSummary {
 
 export default function PublicTicketsPage() {
   const { resolved } = useBrand();
+  const { user } = useOptionalSession();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "closed">("all");
 
@@ -65,13 +67,32 @@ export default function PublicTicketsPage() {
               <Link to="/public-tickets" className="font-medium underline">
                 Public Tickets
               </Link>
-              <Link
-                to="/auth/login"
-                className="rounded-md px-3 py-1.5 text-white font-medium"
-                style={{ backgroundColor: resolved.brand.primaryColor }}
-              >
-                Sign In to Submit
-              </Link>
+              {user ? (
+                <>
+                  <Link
+                    to={user.isExternal ? "/portal" : "/"}
+                    className="text-muted-foreground hover:underline"
+                  >
+                    Dashboard
+                  </Link>
+                  <Link
+                    to={user.isExternal ? "/portal/new" : "/new"}
+                    className="rounded-md px-3 py-1.5 text-white font-medium"
+                    style={{ backgroundColor: resolved.brand.primaryColor }}
+                    data-testid="submit-ticket-btn"
+                  >
+                    Submit Ticket
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  to="/auth/login"
+                  className="rounded-md px-3 py-1.5 text-white font-medium"
+                  style={{ backgroundColor: resolved.brand.primaryColor }}
+                >
+                  Sign In to Submit
+                </Link>
+              )}
             </nav>
           </div>
           <div>

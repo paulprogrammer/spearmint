@@ -1,4 +1,44 @@
-import { getCookie } from "cookies-next";
+const TOKEN_STORAGE_KEY = "spearmint_session_token";
+
+export function getSessionToken(): string | null {
+  if (typeof window !== "undefined") {
+    try {
+      const stored = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+      if (stored) return stored;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(/(?:^|;\s*)session=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function setSessionToken(token: string, maxAgeSeconds = 86400): void {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof document !== "undefined") {
+    document.cookie = `session=${encodeURIComponent(token)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax`;
+  }
+}
+
+export function clearSessionToken(): void {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof document !== "undefined") {
+    document.cookie = "session=; path=/; max-age=0; SameSite=Lax";
+  }
+}
 
 export interface ProblemDetails {
   type?: string;
@@ -24,7 +64,7 @@ export class ApiError extends Error {
 
 export function v2AuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
-  const token = getCookie("session");
+  const token = getSessionToken();
   if (token && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
