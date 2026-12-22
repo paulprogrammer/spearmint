@@ -54,16 +54,14 @@ export function PortalSidebar({
       },
       {
         title: t("sl_dashboard"),
-        url: `/${locale}/portal`,
+        url: "/portal",
         icon: Building,
-        isActive:
-          location.pathname === "/portal" ||
-          location.pathname === `/${locale}/portal`,
+        isActive: location.pathname === "/portal",
         initial: "h",
       },
       {
         title: "Issues",
-        url: `/${locale}/portal/issues`,
+        url: "/portal/issues",
         icon: SquareKanban,
         isActive: location.pathname.startsWith("/portal/issues"),
         initial: "t",

@@ -57,14 +57,14 @@ export default function NewLayout({ children }: any) {
   const navigation = [
     {
       name: "Dashboard",
-      href: `/${locale}/`,
+      href: "/",
       icon: Building,
       current: location.pathname === "/" ? true : false,
       initial: "h",
     },
     {
       name: "Documents",
-      href: `/${locale}/documents`,
+      href: "/documents",
       icon: FileText,
       current: location.pathname === "/documents" ? true : false,
       initial: "d",
@@ -72,7 +72,7 @@ export default function NewLayout({ children }: any) {
     },
     {
       name: "Knowledge Base",
-      href: `/${locale}/knowledge-base`,
+      href: "/knowledge-base",
       icon: BookOpen,
       current: location.pathname === "/knowledge-base" ? true : false,
       initial: "k",

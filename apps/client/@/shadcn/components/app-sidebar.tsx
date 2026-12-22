@@ -130,14 +130,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           },
           {
             title: "Dashboard",
-            url: `/${locale}/`,
+            url: "/",
             icon: Building,
             isActive: location.pathname === "/" ? true : false,
             initial: "h",
           },
           {
             title: "Documents",
-            url: `/${locale}/documents`,
+            url: "/documents",
             icon: FileText,
             isActive: location.pathname === "/documents" ? true : false,
             initial: "d",
@@ -145,7 +145,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           },
           {
             title: "Knowledge Base",
-            url: `/${locale}/knowledge-base`,
+            url: "/knowledge-base",
             icon: BookOpen,
             isActive: location.pathname === "/knowledge-base" ? true : false,
             initial: "k",
@@ -153,7 +153,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           },
           {
             title: "Issues",
-            url: `/${locale}/issues`,
+            url: "/issues",
             icon: SquareKanban,
             isActive: location.pathname === "/issues" ? true : false,
             initial: "t",

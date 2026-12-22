@@ -106,6 +106,8 @@ function AppRoutes() {
 
         {/* Staff Core */}
         <Route path="/" element={<HomePage />} />
+        <Route path="/en" element={<Navigate to="/" replace />} />
+        <Route path="/en/*" element={<Navigate to="/" replace />} />
         <Route path="/new" element={<NewIssuePage />} />
         <Route path="/issues" element={<IssuesIndexPage />} />
         <Route path="/issues/open" element={<IssuesOpenPage />} />
