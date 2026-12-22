@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const v2Dir = path.resolve(__dirname, "../v2");
-const VALID_ACCESS = new Set(["public", "portal", "staff", "admin"]);
+const VALID_ACCESS = new Set(["public", "portal", "tenant_admin", "staff", "admin", "worker"]);
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
 
 const docCache = new Map();

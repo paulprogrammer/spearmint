@@ -202,10 +202,15 @@ model Client {
   contactName   String?
   number        String?
   notes         String?
-  tickets       Ticket[]
-  businessUnits BusinessUnit[]
-  active        Boolean        @default(true)
-  TimeTracking  TimeTracking[]
+  tickets        Ticket[]
+  businessUnits  BusinessUnit[]
+  active         Boolean               @default(true)
+  TimeTracking   TimeTracking[]
+  brand          ClientBrand?
+  customDomains  CustomDomain[]
+  messageRoutes  MessageChannelRoute[]
+  outboundMsgs   OutboundMessage[]
+  knowledgeItems knowledgeBase[]
 }
 
 model BusinessUnit {
@@ -219,8 +224,9 @@ model BusinessUnit {
   clientId  String
   client    Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
-  members   UserBusinessUnit[]
-  tickets   Ticket[]
+  members       UserBusinessUnit[]
+  tickets       Ticket[]
+  customDomains CustomDomain[]
 
   @@unique([clientId, name])
   @@index([clientId])
@@ -384,6 +390,11 @@ model knowledgeBase {
 
   ticketId String?
   ticket   Ticket? @relation(fields: [ticketId], references: [id])
+
+  clientId String?
+  client   Client? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, public])
 }
 
 model KnowledgeBaseBranding {
@@ -490,4 +501,161 @@ enum Template {
   ticket_status_changed
   ticket_assigned
   ticket_comment
+}
+
+// --- v2 Admin, White-Label Branding, CNAME Domains & Outbound Messaging Outbox ---
+
+enum DomainSurface {
+  portal
+  kb
+  both
+}
+
+enum DomainStatus {
+  pending
+  verified
+  active
+  disabled
+}
+
+enum OutboxStatus {
+  pending
+  leased
+  delivered
+  failed
+  dead_letter
+}
+
+model PlatformConfig {
+  id                          String   @id @default("default")
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+
+  // Global default brand skin
+  defaultSiteName             String   @default("Spearmint")
+  defaultTitle                String   @default("Support & Help Center")
+  defaultSubtitle             String?
+  defaultLogoUrl              String?
+  defaultFaviconUrl           String?
+  defaultPrimaryColor         String   @default("#0f766e")
+  defaultAccentColor          String   @default("#14b8a6")
+  defaultFooterText           String?
+  defaultSupportEmail         String?
+  defaultCustomCss            String?
+
+  // Default Authentik OIDC settings (local password auth permanently disabled)
+  defaultOidcIssuer           String   @default("")
+  defaultOidcClientId         String   @default("")
+  defaultOidcAuthorizationUrl String   @default("")
+  defaultOidcButtonLabel      String   @default("Sign in with SSO")
+  cnameTarget                 String   @default("tickets.barefootcoders.com")
+
+  // Thin OTLP passthrough telemetry settings for browser spans
+  telemetryEnabled            Boolean  @default(true)
+  telemetryOtlpEndpoint       String   @default("/api/v2/telemetry/v1/traces")
+  telemetrySampleRate         Float    @default(1.0)
+}
+
+model ClientBrand {
+  id                   String   @id @default(uuid())
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  clientId             String   @unique
+  client               Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  // Visual skin (1:1 per Client, shared across all Business Units under Client)
+  siteName             String
+  title                String
+  subtitle             String?
+  logoUrl              String?
+  faviconUrl           String?
+  primaryColor         String   @default("#0f766e")
+  accentColor          String   @default("#14b8a6")
+  footerText           String?
+  supportEmail         String?
+  customCss            String?
+
+  // Per-Client Authentik OIDC flow overrides (fallback to PlatformConfig when null)
+  oidcIssuer           String?
+  oidcClientId         String?
+  oidcAuthorizationUrl String?
+  oidcButtonLabel      String?
+}
+
+model CustomDomain {
+  id                    String        @id @default(uuid())
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  hostname              String        @unique
+  surface               DomainSurface @default(both)
+  status                DomainStatus  @default(pending)
+
+  verificationToken     String
+  verifiedBy            String?       // "dns" | "admin_override"
+  overrideReason        String?
+  verifiedAt            DateTime?
+
+  clientId              String
+  client                Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  defaultBusinessUnitId String?
+  defaultBusinessUnit   BusinessUnit? @relation(fields: [defaultBusinessUnitId], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model MessageChannelRoute {
+  id             String   @id @default(uuid())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Null = global platform default route; non-null = Client-specific override
+  clientId       String?
+  client         Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  // Extensible channel key (e.g. "email", "sms", "richmessage", "robocall")
+  channel        String
+  // Free-form target adapter identifier (e.g. "smtp", "gmail", "mailgun", "sendgrid", "twilio", "whatsapp")
+  provider       String
+  // Non-secret provider config and secret references (e.g. { "secretRef": "sm://..." })
+  providerConfig Json     @default("{}")
+  priority       Int      @default(100)
+  active         Boolean  @default(true)
+
+  @@index([clientId, channel, active, priority])
+  @@index([channel, provider, active])
+}
+
+model OutboundMessage {
+  id             String       @id @default(uuid())
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  clientId       String?
+  client         Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  channel        String
+  eventType      String
+  recipient      String
+  templateKey    String
+  payload        Json         @default("{}")
+
+  status         OutboxStatus @default(pending)
+  attempts       Int          @default(0)
+  maxAttempts    Int          @default(5)
+  nextAttemptAt  DateTime     @default(now())
+  lockedBy       String?
+  lockedUntil    DateTime?
+  deliveredAt    DateTime?
+  providerMsgId  String?
+  lastError      String?
+
+  idempotencyKey String?      @unique
+  traceparent    String?
+
+  @@index([status, channel, nextAttemptAt])
+  @@index([clientId, status])
 }

@@ -4,7 +4,7 @@ info:
   version: 2.0.0-alpha.1
   description: >
     Aggregated OpenAPI 3.1.0 specification for the Spearmint /api/v2 microservice domain suite:
-    identity, tenancy, tickets, storage, knowledge, and integrations.
+    identity, tenancy, tickets, storage, knowledge, integrations, and admin.
 servers:
   - url: https://tickets.barefootcoders.com
     description: Production gateway
@@ -24,6 +24,8 @@ tags:
     description: Public/staff Knowledge Base articles and notebooks
   - name: integrations
     description: Pluggable email ingestion, outbound webhooks, and notifications
+  - name: admin
+    description: System-wide platform config, white-label Client branding, CNAME domains, outbound messaging routes/outbox, and OTEL telemetry config
   - name: health
     description: Tripartite service health and readiness probes
 
@@ -46,6 +48,9 @@ x-domains:
   integrations:
     basePath: /api/v2/integrations
     spec: ./domains/integrations.yaml
+  admin:
+    basePath: /api/v2/admin
+    spec: ./domains/admin.yaml
 
 paths:
   # Identity domain
@@ -137,6 +142,40 @@ paths:
     $ref: "./domains/integrations.yaml#/paths/~1notifications"
   /api/v2/integrations/notifications/{notificationId}/read:
     $ref: "./domains/integrations.yaml#/paths/~1notifications~1{notificationId}~1read"
+
+  # Admin & White-Label Platform domain
+  /api/v2/admin/resolve:
+    $ref: "./domains/admin.yaml#/paths/~1resolve"
+  /api/v2/admin/platform:
+    $ref: "./domains/admin.yaml#/paths/~1platform"
+  /api/v2/admin/clients/{clientId}/brand:
+    $ref: "./domains/admin.yaml#/paths/~1clients~1{clientId}~1brand"
+  /api/v2/admin/domains:
+    $ref: "./domains/admin.yaml#/paths/~1domains"
+  /api/v2/admin/clients/{clientId}/domains:
+    $ref: "./domains/admin.yaml#/paths/~1clients~1{clientId}~1domains"
+  /api/v2/admin/domains/{domainId}:
+    $ref: "./domains/admin.yaml#/paths/~1domains~1{domainId}"
+  /api/v2/admin/domains/{domainId}/verify:
+    $ref: "./domains/admin.yaml#/paths/~1domains~1{domainId}~1verify"
+  /api/v2/admin/domains/{domainId}/override-verify:
+    $ref: "./domains/admin.yaml#/paths/~1domains~1{domainId}~1override-verify"
+  /api/v2/admin/message-routes:
+    $ref: "./domains/admin.yaml#/paths/~1message-routes"
+  /api/v2/admin/clients/{clientId}/message-routes:
+    $ref: "./domains/admin.yaml#/paths/~1clients~1{clientId}~1message-routes"
+  /api/v2/admin/message-routes/{routeId}:
+    $ref: "./domains/admin.yaml#/paths/~1message-routes~1{routeId}"
+  /api/v2/admin/outbox:
+    $ref: "./domains/admin.yaml#/paths/~1outbox"
+  /api/v2/admin/outbox/lease:
+    $ref: "./domains/admin.yaml#/paths/~1outbox~1lease"
+  /api/v2/admin/outbox/{messageId}/ack:
+    $ref: "./domains/admin.yaml#/paths/~1outbox~1{messageId}~1ack"
+  /api/v2/admin/outbox/{messageId}/nack:
+    $ref: "./domains/admin.yaml#/paths/~1outbox~1{messageId}~1nack"
+  /api/v2/admin/outbox/{messageId}/retry:
+    $ref: "./domains/admin.yaml#/paths/~1outbox~1{messageId}~1retry"
 
 components:
   securitySchemes:

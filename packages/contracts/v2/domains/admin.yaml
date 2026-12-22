@@ -1,0 +1,1353 @@
+openapi: 3.1.0
+info:
+  title: Spearmint Admin & White-Label Platform Domain API
+  version: 2.0.0-alpha.1
+  description: >
+    System-wide platform defaults, 1:1 Client white-label branding, self-service CNAME custom domain
+    verification (with platform-admin override), transport-agnostic outbound messaging channel routes
+    and transactional outbox leasing, and thin OTLP telemetry configuration.
+    Local password authentication is permanently disabled; Authentik handles all authentication and
+    authorization (with optional Google Cloud IAP for staff SSO).
+servers:
+  - url: /api/v2/admin
+    description: Spearmint Admin & Platform Domain base path
+tags:
+  - name: resolve
+    description: Public white-label hostname resolution for SPA bootstrap
+  - name: platform
+    description: Global platform defaults, Authentik OIDC defaults, and OTEL passthrough settings
+  - name: branding
+    description: 1:1 Client white-label visual skin and Authentik OIDC overrides
+  - name: domains
+    description: Custom CNAME domain lifecycle with self-service DNS verification and admin override
+  - name: messaging
+    description: Transport-agnostic outbound messaging channel routes and transactional outbox
+  - name: health
+    description: Tripartite service health and readiness probes
+
+paths:
+  /livez:
+    $ref: "../common/health.yaml#/components/paths/LivenessProbe"
+  /readyz:
+    $ref: "../common/health.yaml#/components/paths/ReadinessProbe"
+  /healthz:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/shallow:
+    $ref: "../common/health.yaml#/components/paths/ShallowHealthProbe"
+  /healthz/deep:
+    $ref: "../common/health.yaml#/components/paths/DeepHealthProbe"
+
+  /resolve:
+    get:
+      operationId: resolveWhiteLabelContext
+      summary: Resolve hostname (CNAME) to active white-label skin, default tenant, Authentik auth flow, KB scope, and OTEL passthrough config
+      x-access: public
+      tags:
+        - resolve
+      parameters:
+        - name: host
+          in: query
+          required: false
+          description: Optional hostname override (defaults to X-Forwarded-Host / Host request header).
+          schema:
+            type: string
+            maxLength: 253
+      responses:
+        "200":
+          description: Resolved white-label context (falls back to global platform defaults when hostname is not bound to an active CustomDomain)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolvedTenantContext"
+
+  /platform:
+    get:
+      operationId: getPlatformConfig
+      summary: Retrieve global platform-wide configuration
+      x-access: admin
+      x-permission: platform::read
+      security:
+        - bearerAuth: []
+      tags:
+        - platform
+      responses:
+        "200":
+          description: Global platform configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformConfig"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    patch:
+      operationId: updatePlatformConfig
+      summary: Update global platform-wide configuration defaults and OTEL telemetry settings
+      x-access: admin
+      x-permission: platform::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - platform
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlatformConfigRequest"
+      responses:
+        "200":
+          description: Updated global platform configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformConfig"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /clients/{clientId}/brand:
+    get:
+      operationId: getClientBrand
+      summary: Retrieve 1:1 white-label brand configuration for a Client (falls back to platform defaults if unset)
+      x-access: tenant_admin
+      x-permission: brand::read
+      security:
+        - bearerAuth: []
+      tags:
+        - branding
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client brand configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientBrand"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    put:
+      operationId: upsertClientBrand
+      summary: Create or update 1:1 white-label skin and Authentik OIDC overrides for a Client
+      x-access: tenant_admin
+      x-permission: brand::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - branding
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertClientBrandRequest"
+      responses:
+        "200":
+          description: Saved client brand configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientBrand"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteClientBrand
+      summary: Remove custom client brand override and revert Client to global platform defaults
+      x-access: tenant_admin
+      x-permission: brand::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - branding
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "204":
+          description: Client brand override removed
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /domains:
+    get:
+      operationId: listAllCustomDomains
+      summary: List all custom CNAME domains across all tenants (platform admin oversight)
+      x-access: admin
+      x-permission: domain::read
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - name: clientId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/DomainStatus"
+      responses:
+        "200":
+          description: List of custom domains
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomainListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /clients/{clientId}/domains:
+    get:
+      operationId: listClientCustomDomains
+      summary: List custom CNAME domains bound to a specific Client
+      x-access: tenant_admin
+      x-permission: domain::read
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client custom domains
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomainListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createClientCustomDomain
+      summary: Register a new custom CNAME domain for a Client (starts in pending status with DNS verification token)
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCustomDomainRequest"
+      responses:
+        "201":
+          description: Created pending custom domain with DNS TXT/CNAME verification instructions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "409":
+          $ref: "../common/problem-details.yaml#/components/responses/Conflict"
+
+  /domains/{domainId}:
+    patch:
+      operationId: updateCustomDomain
+      summary: Update custom domain default Business Unit, surface, or active toggle
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCustomDomainRequest"
+      responses:
+        "200":
+          description: Updated custom domain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteCustomDomain
+      summary: Remove a custom CNAME domain binding
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      responses:
+        "204":
+          description: Custom domain deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /domains/{domainId}/verify:
+    post:
+      operationId: verifyCustomDomainDns
+      summary: Self-service DNS TXT/CNAME verification check; promotes domain to verified/active on match
+      x-access: tenant_admin
+      x-permission: domain::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      responses:
+        "200":
+          description: Updated domain verification state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+        "422":
+          description: DNS record not yet propagated or verification token mismatch
+          content:
+            application/problem+json:
+              schema:
+                $ref: "../common/problem-details.yaml#/components/schemas/ProblemDetails"
+
+  /domains/{domainId}/override-verify:
+    post:
+      operationId: overrideVerifyCustomDomain
+      summary: Platform admin override to force-verify and activate a custom domain (emits audit OTEL span)
+      x-access: admin
+      x-permission: domain::override
+      security:
+        - bearerAuth: []
+      tags:
+        - domains
+      parameters:
+        - $ref: "#/components/parameters/DomainIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "200":
+          description: Force-verified and activated custom domain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDomain"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /message-routes:
+    get:
+      operationId: listAllMessageRoutes
+      summary: List outbound messaging channel routes (platform defaults and per-Client overrides)
+      x-access: admin
+      x-permission: messaging::read
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - name: clientId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: channel
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Outbound message channel routes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRouteListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createPlatformMessageRoute
+      summary: Create a global default outbound messaging channel route (e.g. email -> mailgun, sms -> twilio)
+      x-access: admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMessageChannelRouteRequest"
+      responses:
+        "201":
+          description: Created message channel route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRoute"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /clients/{clientId}/message-routes:
+    get:
+      operationId: listClientMessageRoutes
+      summary: List outbound messaging channel route overrides for a Client
+      x-access: tenant_admin
+      x-permission: messaging::read
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      responses:
+        "200":
+          description: Client message channel routes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRouteListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+    post:
+      operationId: createClientMessageRoute
+      summary: Configure a tenant-specific outbound messaging channel route (provider-agnostic)
+      x-access: tenant_admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/ClientIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMessageChannelRouteRequest"
+      responses:
+        "201":
+          description: Created client message channel route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRoute"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /message-routes/{routeId}:
+    patch:
+      operationId: updateMessageRoute
+      summary: Update an outbound messaging channel route
+      x-access: tenant_admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/RouteIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMessageChannelRouteRequest"
+      responses:
+        "200":
+          description: Updated message channel route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageChannelRoute"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    delete:
+      operationId: deleteMessageRoute
+      summary: Delete an outbound messaging channel route
+      x-access: tenant_admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/RouteIdParam"
+      responses:
+        "204":
+          description: Message channel route deleted
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /outbox:
+    get:
+      operationId: listOutboundMessages
+      summary: Inspect outbound messaging queue entries (admin operational oversight)
+      x-access: admin
+      x-permission: messaging::read
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/OutboxStatus"
+        - name: channel
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: clientId
+          in: query
+          required: false
+          schema:
+            type: string
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Outbound message queue items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutboundMessageListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /outbox/lease:
+    post:
+      operationId: leaseOutboundMessages
+      summary: Lease a batch of due outbound messages via FOR UPDATE SKIP LOCKED for a target delivery adapter worker
+      x-access: worker
+      x-permission: outbox::lease
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LeaseOutboxRequest"
+      responses:
+        "200":
+          description: Leased outbound messages with resolved channel route and providerConfig
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LeasedOutboundMessageListResponse"
+        "401":
+          $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
+        "403":
+          $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+
+  /outbox/{messageId}/ack:
+    post:
+      operationId: ackOutboundMessage
+      summary: Mark a leased outbound message as delivered
+      x-access: worker
+      x-permission: outbox::lease
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/MessageIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                providerMessageId:
+                  type: string
+      responses:
+        "204":
+          description: Message acknowledged as delivered
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /outbox/{messageId}/nack:
+    post:
+      operationId: nackOutboundMessage
+      summary: Release a failed outbound message for exponential-backoff retry or move to dead_letter
+      x-access: worker
+      x-permission: outbox::lease
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/MessageIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - error
+              properties:
+                error:
+                  type: string
+                  maxLength: 2000
+                retryAfterSeconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 86400
+                deadLetter:
+                  type: boolean
+                  default: false
+      responses:
+        "204":
+          description: Message rescheduled or moved to dead_letter
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /outbox/{messageId}/retry:
+    post:
+      operationId: retryOutboundMessage
+      summary: Manually re-queue a failed or dead_letter outbound message (platform admin)
+      x-access: admin
+      x-permission: messaging::manage
+      security:
+        - bearerAuth: []
+      tags:
+        - messaging
+      parameters:
+        - $ref: "#/components/parameters/MessageIdParam"
+      responses:
+        "200":
+          description: Message reset to pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutboundMessage"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: "../common/security.yaml#/components/securitySchemes/bearerAuth"
+
+  parameters:
+    ClientIdParam:
+      name: clientId
+      in: path
+      required: true
+      schema:
+        type: string
+    DomainIdParam:
+      name: domainId
+      in: path
+      required: true
+      schema:
+        type: string
+    RouteIdParam:
+      name: routeId
+      in: path
+      required: true
+      schema:
+        type: string
+    MessageIdParam:
+      name: messageId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    DomainSurface:
+      type: string
+      enum:
+        - portal
+        - kb
+        - both
+
+    DomainStatus:
+      type: string
+      enum:
+        - pending
+        - verified
+        - active
+        - disabled
+
+    OutboxStatus:
+      type: string
+      enum:
+        - pending
+        - leased
+        - delivered
+        - failed
+        - dead_letter
+
+    TelemetryConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+        - otlpEndpoint
+        - sampleRate
+      properties:
+        enabled:
+          type: boolean
+        otlpEndpoint:
+          type: string
+          description: Thin OTLP/HTTP passthrough URL (e.g. /api/v2/telemetry/v1/traces)
+        sampleRate:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    BrandSkin:
+      type: object
+      additionalProperties: false
+      required:
+        - siteName
+        - title
+        - primaryColor
+        - accentColor
+      properties:
+        siteName:
+          type: string
+        title:
+          type: string
+        subtitle:
+          type:
+            - string
+            - "null"
+        logoUrl:
+          type:
+            - string
+            - "null"
+        faviconUrl:
+          type:
+            - string
+            - "null"
+        primaryColor:
+          type: string
+        accentColor:
+          type: string
+        footerText:
+          type:
+            - string
+            - "null"
+        supportEmail:
+          type:
+            - string
+            - "null"
+        customCss:
+          type:
+            - string
+            - "null"
+
+    AuthFlowConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - localLoginEnabled
+        - oidc
+      properties:
+        localLoginEnabled:
+          type: boolean
+          const: false
+          description: Permanently false; Authentik handles all authentication and authorization.
+        iapEnabled:
+          type: boolean
+        iapLoginUrl:
+          type:
+            - string
+            - "null"
+        oidc:
+          type: object
+          additionalProperties: false
+          required:
+            - issuer
+            - clientId
+            - authorizationUrl
+            - buttonLabel
+          properties:
+            issuer:
+              type: string
+            clientId:
+              type: string
+            authorizationUrl:
+              type: string
+            buttonLabel:
+              type: string
+
+    ResolvedTenantContext:
+      type: object
+      additionalProperties: false
+      required:
+        - hostname
+        - matchedDomain
+        - surface
+        - brand
+        - auth
+        - kbScope
+        - telemetry
+      properties:
+        hostname:
+          type: string
+        matchedDomain:
+          type: boolean
+        clientId:
+          type:
+            - string
+            - "null"
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+        brand:
+          $ref: "#/components/schemas/BrandSkin"
+        auth:
+          $ref: "#/components/schemas/AuthFlowConfig"
+        kbScope:
+          type: object
+          additionalProperties: false
+          required:
+            - includeGlobal
+          properties:
+            includeGlobal:
+              type: boolean
+            clientId:
+              type:
+                - string
+                - "null"
+        telemetry:
+          $ref: "#/components/schemas/TelemetryConfig"
+
+    PlatformConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - defaultBrand
+        - defaultAuth
+        - telemetry
+        - updatedAt
+      properties:
+        id:
+          type: string
+        defaultBrand:
+          $ref: "#/components/schemas/BrandSkin"
+        defaultAuth:
+          $ref: "#/components/schemas/AuthFlowConfig"
+        telemetry:
+          $ref: "#/components/schemas/TelemetryConfig"
+        cnameTarget:
+          type: string
+          description: Canonical CNAME target hostname customers point their custom domains at.
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpdatePlatformConfigRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        defaultBrand:
+          $ref: "#/components/schemas/BrandSkin"
+        defaultOidcIssuer:
+          type: string
+        defaultOidcClientId:
+          type: string
+        defaultOidcAuthorizationUrl:
+          type: string
+        defaultOidcButtonLabel:
+          type: string
+        cnameTarget:
+          type: string
+        telemetry:
+          $ref: "#/components/schemas/TelemetryConfig"
+
+    ClientBrand:
+      type: object
+      additionalProperties: false
+      required:
+        - clientId
+        - skin
+        - updatedAt
+      properties:
+        clientId:
+          type: string
+        skin:
+          $ref: "#/components/schemas/BrandSkin"
+        oidcIssuer:
+          type:
+            - string
+            - "null"
+        oidcClientId:
+          type:
+            - string
+            - "null"
+        oidcAuthorizationUrl:
+          type:
+            - string
+            - "null"
+        oidcButtonLabel:
+          type:
+            - string
+            - "null"
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpsertClientBrandRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - skin
+      properties:
+        skin:
+          $ref: "#/components/schemas/BrandSkin"
+        oidcIssuer:
+          type:
+            - string
+            - "null"
+        oidcClientId:
+          type:
+            - string
+            - "null"
+        oidcAuthorizationUrl:
+          type:
+            - string
+            - "null"
+        oidcButtonLabel:
+          type:
+            - string
+            - "null"
+
+    CustomDomain:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - clientId
+        - hostname
+        - surface
+        - status
+        - verificationToken
+        - dnsInstructions
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        hostname:
+          type: string
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+        status:
+          $ref: "#/components/schemas/DomainStatus"
+        verificationToken:
+          type: string
+        verifiedBy:
+          type:
+            - string
+            - "null"
+          enum:
+            - dns
+            - admin_override
+            - null
+        overrideReason:
+          type:
+            - string
+            - "null"
+        verifiedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+        dnsInstructions:
+          type: object
+          additionalProperties: false
+          required:
+            - txtHost
+            - txtValue
+            - cnameTarget
+          properties:
+            txtHost:
+              type: string
+            txtValue:
+              type: string
+            cnameTarget:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CustomDomainListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomDomain"
+
+    CreateCustomDomainRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - hostname
+      properties:
+        hostname:
+          type: string
+          minLength: 3
+          maxLength: 253
+          pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+          default: both
+
+    UpdateCustomDomainRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        defaultBusinessUnitId:
+          type:
+            - string
+            - "null"
+        surface:
+          $ref: "#/components/schemas/DomainSurface"
+        status:
+          type: string
+          enum:
+            - active
+            - disabled
+
+    MessageChannelRoute:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - channel
+        - provider
+        - providerConfig
+        - priority
+        - active
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type:
+            - string
+            - "null"
+          description: Null for global platform default; non-null for Client-specific override.
+        channel:
+          type: string
+          description: Extensible channel key (e.g. email, sms, richmessage, robocall).
+        provider:
+          type: string
+          description: Free-form target adapter identifier (e.g. smtp, gmail, mailgun, sendgrid, twilio, whatsapp).
+        providerConfig:
+          type: object
+          additionalProperties: true
+          description: Non-secret provider config and secret references (e.g. secretRef). Raw credentials must not be stored here.
+        priority:
+          type: integer
+          default: 100
+        active:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    MessageChannelRouteListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageChannelRoute"
+
+    CreateMessageChannelRouteRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - channel
+        - provider
+      properties:
+        channel:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9_\\-]+$"
+        provider:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9_\\-]+$"
+        providerConfig:
+          type: object
+          additionalProperties: true
+          default: {}
+        priority:
+          type: integer
+          default: 100
+        active:
+          type: boolean
+          default: true
+
+    UpdateMessageChannelRouteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        provider:
+          type: string
+          minLength: 1
+          maxLength: 64
+        providerConfig:
+          type: object
+          additionalProperties: true
+        priority:
+          type: integer
+        active:
+          type: boolean
+
+    OutboundMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - channel
+        - eventType
+        - recipient
+        - templateKey
+        - payload
+        - status
+        - attempts
+        - maxAttempts
+        - nextAttemptAt
+        - createdAt
+      properties:
+        id:
+          type: string
+        clientId:
+          type:
+            - string
+            - "null"
+        channel:
+          type: string
+        eventType:
+          type: string
+        recipient:
+          type: string
+        templateKey:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        status:
+          $ref: "#/components/schemas/OutboxStatus"
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        nextAttemptAt:
+          type: string
+          format: date-time
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+        traceparent:
+          type:
+            - string
+            - "null"
+        lastError:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+
+    OutboundMessageListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutboundMessage"
+
+    LeaseOutboxRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - workerId
+        - channel
+        - provider
+      properties:
+        workerId:
+          type: string
+        channel:
+          type: string
+        provider:
+          type: string
+        batchSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+        leaseSeconds:
+          type: integer
+          minimum: 10
+          maximum: 600
+          default: 60
+
+    LeasedOutboundMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - message
+        - route
+      properties:
+        message:
+          $ref: "#/components/schemas/OutboundMessage"
+        route:
+          $ref: "#/components/schemas/MessageChannelRoute"
+
+    LeasedOutboundMessageListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LeasedOutboundMessage"
