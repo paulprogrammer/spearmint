@@ -1,6 +1,6 @@
-import { getCookie } from "cookies-next";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
+import { v2Json } from "~lib/v2-api";
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -30,13 +30,8 @@ import {
 // import UpdateClientModal from "../../components/UpdateClientModal";
 
 const fetchAllClients = async () => {
-  const res = await fetch(`/api/v1/clients/all`, {
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${getCookie("session")}`,
-    },
-  });
-  return res.json();
+  const data = await v2Json<{ items: any[] }>(`/api/v2/tenancy/clients`);
+  return { clients: data.items || [] };
 };
 
 function DefaultColumnFilter({ column }: any) {
@@ -210,16 +205,10 @@ export default function Clients() {
     ) {
       return;
     }
-    await fetch(`/api/v1/clients/${id}/delete-client`, {
+    await v2Json(`/api/v2/tenancy/clients/${id}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
-      },
-    })
-      .then((res) => res.json())
-      .then(() => {
-        refetch();
-      });
+    });
+    await refetch();
   }
 
   const columns = React.useMemo(

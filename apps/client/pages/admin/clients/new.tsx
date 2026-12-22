@@ -3,10 +3,10 @@ import { Button } from "@/shadcn/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
-import { getCookie } from "cookies-next";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
 import { useState } from "react";
+import { v2Json } from "~lib/v2-api";
 
 function slugify(value: string): string {
   return value
@@ -18,7 +18,6 @@ function slugify(value: string): string {
 
 export default function CreateClientPage() {
   const router = useRouter();
-  const token = getCookie("session");
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -39,12 +38,8 @@ export default function CreateClientPage() {
     if (!isEnabled || saving) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/v1/client/create`, {
+      const created = await v2Json<{ id?: string }>(`/api/v2/tenancy/clients`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + token,
-        },
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim() || undefined,
@@ -53,26 +48,24 @@ export default function CreateClientPage() {
           initialBusinessUnitName: buName.trim(),
           initialBusinessUnitSlug: effectiveSlug,
         }),
-      }).then((r) => r.json());
+      });
 
-      if (res.success === true) {
-        toast({
-          variant: "default",
-          title: "Client created",
-          description: `Created ${name.trim()} with Business Unit "${buName.trim()}" (bu:${effectiveSlug}).`,
-        });
-        if (res.client?.id) {
-          router.push(`/admin/clients/${res.client.id}`);
-        } else {
-          router.push("/admin/clients");
-        }
+      toast({
+        variant: "default",
+        title: "Client created",
+        description: `Created ${name.trim()} with Business Unit "${buName.trim()}" (bu:${effectiveSlug}).`,
+      });
+      if (created?.id) {
+        router.push(`/admin/clients/${created.id}`);
       } else {
-        toast({
-          variant: "destructive",
-          title: "Unable to create client",
-          description: res.message || "Please verify the form fields and try again.",
-        });
+        router.push("/admin/clients");
       }
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Unable to create client",
+        description: err?.message || "Please verify the form fields and try again.",
+      });
     } finally {
       setSaving(false);
     }

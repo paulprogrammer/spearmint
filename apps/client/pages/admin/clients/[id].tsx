@@ -3,10 +3,10 @@ import { Button } from "@/shadcn/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
-import { getCookie } from "cookies-next";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
 import { useCallback, useEffect, useState } from "react";
+import { v2Json } from "~lib/v2-api";
 
 function slugify(value: string): string {
   return value
@@ -18,7 +18,6 @@ function slugify(value: string): string {
 
 export default function EditClientPage() {
   const router = useRouter();
-  const token = getCookie("session");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -42,32 +41,21 @@ export default function EditClientPage() {
     if (!router.query.id) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/v1/client/${router.query.id}`, {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      }).then((r) => r.json());
-
-      if (!res?.success || !res.client) {
-        toast({
-          variant: "destructive",
-          title: "Error",
-          description: res?.message || "Unable to load client",
-        });
-        setLoading(false);
-        return;
-      }
-
-      setClient(res.client);
-      if (res.groupPrefix) setGroupPrefix(res.groupPrefix);
-      setName(res.client.name || "");
-      setEmail(res.client.email || "");
-      setContactMethod(res.client.number || res.client.contactName || "");
+      const data = await v2Json<any>(`/api/v2/tenancy/clients/${router.query.id}`);
+      setClient(data);
+      setName(data.name || "");
+      setEmail(data.email || "");
+      setContactMethod(data.number || data.contactName || "");
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: err?.message || "Unable to load client",
+      });
     } finally {
       setLoading(false);
     }
-  }, [router.query.id, token]);
+  }, [router.query.id]);
 
   useEffect(() => {
     fetchClient();
@@ -77,31 +65,23 @@ export default function EditClientPage() {
     if (!client?.id || !name.trim()) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/v1/client/update`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + token,
-        },
+      await v2Json(`/api/v2/tenancy/clients/${client.id}`, {
+        method: "PATCH",
         body: JSON.stringify({
-          id: client.id,
           name: name.trim(),
           email: email.trim(),
           number: contactMethod.trim(),
           contactName: contactMethod.trim(),
         }),
-      }).then((r) => r.json());
-
-      if (res.success) {
-        toast({ title: "Client updated" });
-        fetchClient();
-      } else {
-        toast({
-          variant: "destructive",
-          title: "Update failed",
-          description: res.message || "Unable to update client.",
-        });
-      }
+      });
+      toast({ title: "Client updated" });
+      fetchClient();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Update failed",
+        description: err?.message || "Unable to update client.",
+      });
     } finally {
       setSaving(false);
     }
@@ -112,74 +92,60 @@ export default function EditClientPage() {
     setCreatingBu(true);
     try {
       const slug = slugify(newBuSlug || `${client.name}-${newBuName}`);
-      const res = await fetch(
-        `/api/v1/clients/${client.id}/business-units`,
+      const bu = await v2Json<{ slug: string }>(
+        `/api/v2/tenancy/clients/${client.id}/business-units`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer " + token,
-          },
           body: JSON.stringify({ name: newBuName.trim(), slug }),
         }
-      ).then((r) => r.json());
-
-      if (res.success) {
-        toast({
-          title: "Business Unit created",
-          description: `Authentik group: ${groupPrefix}${res.businessUnit.slug}`,
-        });
-        setNewBuName("");
-        setNewBuSlug("");
-        fetchClient();
-      } else {
-        toast({
-          variant: "destructive",
-          title: "Error",
-          description: res.message || "Unable to create Business Unit.",
-        });
-      }
+      );
+      toast({
+        title: "Business Unit created",
+        description: `Authentik group: ${groupPrefix}${bu.slug}`,
+      });
+      setNewBuName("");
+      setNewBuSlug("");
+      fetchClient();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: err?.message || "Unable to create Business Unit.",
+      });
     } finally {
       setCreatingBu(false);
     }
   }
 
   async function toggleBuActive(bu: any) {
-    const res = await fetch(`/api/v1/business-units/${bu.id}`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-      },
-      body: JSON.stringify({ active: !bu.active }),
-    }).then((r) => r.json());
-
-    if (res.success) {
+    try {
+      await v2Json(`/api/v2/tenancy/business-units/${bu.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: !bu.active }),
+      });
       fetchClient();
-    } else {
+    } catch (err: any) {
       toast({
         variant: "destructive",
         title: "Cannot update Business Unit",
-        description: res.message || "Update failed.",
+        description: err?.message || "Update failed.",
       });
     }
   }
 
   async function deleteBu(bu: any) {
     if (!window.confirm(`Delete Business Unit "${bu.name}"?`)) return;
-    const res = await fetch(`/api/v1/business-units/${bu.id}`, {
-      method: "DELETE",
-      headers: { Authorization: "Bearer " + token },
-    }).then((r) => r.json());
-
-    if (res.success) {
+    try {
+      await v2Json(`/api/v2/tenancy/business-units/${bu.id}`, {
+        method: "DELETE",
+      });
       toast({ title: "Business Unit deleted" });
       fetchClient();
-    } else {
+    } catch (err: any) {
       toast({
         variant: "destructive",
         title: "Cannot delete Business Unit",
-        description: res.message || "Delete failed.",
+        description: err?.message || "Delete failed.",
       });
     }
   }
@@ -189,25 +155,20 @@ export default function EditClientPage() {
     const memberName = (memberNames[buId] || "").trim();
     if (!memberEmail) return;
 
-    const res = await fetch(`/api/v1/business-units/${buId}/members`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-      },
-      body: JSON.stringify({ email: memberEmail, name: memberName || undefined }),
-    }).then((r) => r.json());
-
-    if (res.success) {
+    try {
+      await v2Json(`/api/v2/tenancy/business-units/${buId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ email: memberEmail, name: memberName || undefined }),
+      });
       toast({ title: "Member added", description: memberEmail });
       setMemberEmails((prev) => ({ ...prev, [buId]: "" }));
       setMemberNames((prev) => ({ ...prev, [buId]: "" }));
       fetchClient();
-    } else {
+    } catch (err: any) {
       toast({
         variant: "destructive",
         title: "Unable to add member",
-        description: res.message || "Error adding member.",
+        description: err?.message || "Error adding member.",
       });
     }
   }
@@ -219,16 +180,17 @@ export default function EditClientPage() {
         : "Remove this user from the Business Unit?";
     if (!window.confirm(msg)) return;
 
-    const res = await fetch(
-      `/api/v1/business-units/${buId}/members/${userId}`,
-      {
+    try {
+      await v2Json(`/api/v2/tenancy/business-units/${buId}/members/${userId}`, {
         method: "DELETE",
-        headers: { Authorization: "Bearer " + token },
-      }
-    ).then((r) => r.json());
-
-    if (res.success) {
+      });
       fetchClient();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Unable to remove member",
+        description: err?.message || "Error removing member.",
+      });
     }
   }
 

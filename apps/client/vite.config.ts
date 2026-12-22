@@ -47,6 +47,10 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 3002,
     proxy: {
+      "/api/v2/tenancy": {
+        target: process.env.TENANCY_URL || "http://localhost:3002",
+        changeOrigin: true,
+      },
       "/api/v2/integrations": {
         target: process.env.INTEGRATIONS_URL || "http://localhost:3007",
         changeOrigin: true,

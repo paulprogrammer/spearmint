@@ -41,7 +41,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.6")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.7")
+TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
 INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
 API_IMAGE = os.environ.get(
@@ -432,6 +433,28 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             ).strip()
             cls.containers.append(cls.int_cid)
 
+            # 3d. Start v2 Tenancy microservice (llmlang v1.1.1)
+            cls.ten_name = f"{cls.net_name}-tenancy"
+            cls.ten_cid = subprocess.check_output(
+                [
+                    "podman", "run", "-d", "--rm",
+                    "--network", cls.net_name,
+                    "--name", cls.ten_name,
+                    "--add-host=host.containers.internal:host-gateway",
+                    "-e", "TENANCY_PORT=3002",
+                    "-e", f"DATABASE_URL={cls.db_url}",
+                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
+                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
+                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
+                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
+                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+                    TENANCY_IMAGE,
+                ],
+                text=True,
+            ).strip()
+            cls.containers.append(cls.ten_cid)
+
             # 4. Start TWO instances of the exact same immutable client image with DIFFERENT runtime configs
             cls.client_a_port = free_port()
             cls.client_a_cfg = {
@@ -451,6 +474,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
+                    "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_a_cfg['BASE_URL']}",
@@ -481,6 +505,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
+                    "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_b_cfg['BASE_URL']}",
@@ -529,12 +554,13 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
     def _seed_test_data(cls):
         # Admin login (bootstrapped by pepperminto-api)
         cls.tok_admin, cls.admin_user = cls._login("admin@admin.com", "1234")
+        cls.iap_admin = cls._iap_headers("admin@admin.com")
 
-        # Create Tenants + Business Units
+        # Create Tenants + Business Units via v2 Tenancy service
         st, _, acme = json_req(
-            f"{cls.url_a}/api/v1/client/create",
+            f"{cls.url_a}/api/v2/tenancy/clients",
             method="POST",
-            token=cls.tok_admin,
+            extra_headers=cls.iap_admin,
             payload={
                 "name": "Acme Corp",
                 "email": "ops@acme.com",
@@ -543,23 +569,23 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 "initialBusinessUnitSlug": "acme-eng",
             },
         )
-        assert st in (200, 201), f"Create Acme failed: {st} {acme}"
-        cls.acme_client_id = acme["client"]["id"]
-        cls.bu_acme_eng = acme["businessUnit"]["id"]
+        assert st == 201, f"Create v2 Acme failed: {st} {acme}"
+        cls.acme_client_id = acme["id"]
+        cls.bu_acme_eng = acme["businessUnits"][0]["id"]
 
         st, _, acme_ops = json_req(
-            f"{cls.url_a}/api/v1/clients/{cls.acme_client_id}/business-units",
+            f"{cls.url_a}/api/v2/tenancy/clients/{cls.acme_client_id}/business-units",
             method="POST",
-            token=cls.tok_admin,
+            extra_headers=cls.iap_admin,
             payload={"name": "Operations", "slug": "acme-ops"},
         )
-        assert st in (200, 201), f"Create Acme Ops BU failed: {st} {acme_ops}"
-        cls.bu_acme_ops = acme_ops["businessUnit"]["id"]
+        assert st == 201, f"Create v2 Acme Ops BU failed: {st} {acme_ops}"
+        cls.bu_acme_ops = acme_ops["id"]
 
         st, _, beta = json_req(
-            f"{cls.url_a}/api/v1/client/create",
+            f"{cls.url_a}/api/v2/tenancy/clients",
             method="POST",
-            token=cls.tok_admin,
+            extra_headers=cls.iap_admin,
             payload={
                 "name": "Beta LLC",
                 "email": "sec@beta.com",
@@ -568,9 +594,9 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 "initialBusinessUnitSlug": "beta-sec",
             },
         )
-        assert st in (200, 201), f"Create Beta failed: {st} {beta}"
-        cls.beta_client_id = beta["client"]["id"]
-        cls.bu_beta_sec = beta["businessUnit"]["id"]
+        assert st == 201, f"Create v2 Beta failed: {st} {beta}"
+        cls.beta_client_id = beta["id"]
+        cls.bu_beta_sec = beta["businessUnits"][0]["id"]
 
         # Register external users and assign them to distinct Business Units
         ext_users = [
@@ -593,12 +619,12 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             cls.users[key] = usr
 
             st, _, mem = json_req(
-                f"{cls.url_a}/api/v1/business-units/{bu_id}/members",
+                f"{cls.url_a}/api/v2/tenancy/business-units/{bu_id}/members",
                 method="POST",
-                token=cls.tok_admin,
+                extra_headers=cls.iap_admin,
                 payload={"userId": usr["id"]},
             )
-            assert st in (200, 201), f"Assign {email} to BU {bu_id} failed: {st} {mem}"
+            assert st == 201, f"Assign {email} to BU {bu_id} via v2 failed: {st} {mem}"
 
         # Create segregated tickets across the 3 Business Units
         def make_ticket(tok, title, detail, bu_id, client_id, email, name):
@@ -843,6 +869,18 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         )
         self.assertIn("PagerDuty Triage", admin_wh["html"])
 
+        # Authenticated Admin on Client A: /admin/clients (backed by v2 Tenancy) renders both tenants
+        admin_clients = json.loads(
+            dump_dom(
+                f"{self.url_a}/admin/clients",
+                virtual_time_budget_ms=2500,
+                session_cookie=self.tok_admin,
+                extra_headers=self.iap_admin,
+            )
+        )
+        self.assertIn("Acme Corp", admin_clients["html"])
+        self.assertIn("Beta LLC", admin_clients["html"])
+
         # Authenticated External Portal User Alice (acme-eng): /portal/issues renders only Acme Eng ticket
         alice_portal = json.loads(dump_dom(f"{self.url_a}/portal/issues", virtual_time_budget_ms=2500, session_cookie=self.tokens["alice"]))
         self.assertIn("Acme VPN outage in us-central1", alice_portal["html"])
@@ -878,17 +916,23 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
 
     def test_04_admin_oversight_and_knowledge_base_governance(self):
         """Admin has full cross-tenant visibility across clients, BUs, tickets, and KB drafts."""
-        # Admin sees both tenants
-        st, _, clients_res = json_req(f"{self.url_a}/api/v1/clients/all", token=self.tok_admin)
+        # Admin sees both tenants via v2 Tenancy; external user blocked (403)
+        st, _, clients_res = json_req(f"{self.url_a}/api/v2/tenancy/clients", extra_headers=self.iap_admin)
         self.assertEqual(st, 200)
-        client_names = {c["name"] for c in clients_res.get("clients", [])}
+        client_names = {c["name"] for c in clients_res.get("items", [])}
         self.assertTrue({"Acme Corp", "Beta LLC"}.issubset(client_names))
+        self.assertEqual(
+            json_req(f"{self.url_a}/api/v2/tenancy/clients", extra_headers=self._iap_headers("alice@acme.com"))[0],
+            403,
+        )
 
-        # Admin sees all 3 Business Units
-        st, _, bus_res = json_req(f"{self.url_a}/api/v1/business-units/all", token=self.tok_admin)
+        # Admin sees all 3 Business Units via v2 Tenancy
+        st, _, acme_bus = json_req(f"{self.url_a}/api/v2/tenancy/clients/{self.acme_client_id}/business-units", extra_headers=self.iap_admin)
+        st2, _, beta_bus = json_req(f"{self.url_a}/api/v2/tenancy/clients/{self.beta_client_id}/business-units", extra_headers=self.iap_admin)
         self.assertEqual(st, 200)
-        bu_slugs = {b["slug"] for b in bus_res.get("businessUnits", [])}
-        self.assertTrue({"acme-eng", "acme-ops", "beta-sec"}.issubset(bu_slugs))
+        self.assertEqual(st2, 200)
+        bu_slugs = {b["slug"] for b in (acme_bus.get("items", []) + beta_bus.get("items", []))}
+        self.assertEqual(bu_slugs, {"acme-eng", "acme-ops", "beta-sec"})
 
         # Admin can read all 3 tickets across both tenants
         for tid in (self.t_acme_eng, self.t_acme_ops, self.t_beta_sec):
