@@ -1,11 +1,16 @@
 // Spearmint shared llmlang v1.1.1 module for /api/v2 domain services.
 //
+// Uses llmlang v1.1.1 idioms:
+//   - Early return (`R`) to flatten guard and error checks
+//   - Multi-way `match` for HTTP status and role dispatch
+//   - Typed shapes, route guards, and RFC 9457 ProblemDetails
+//
 // Exports:
 //   - str_eq        : exact string equality
 //   - problem       : RFC 9457 application/problem+json responder
 //   - deny_err      : standard error-to-ProblemDetails responder (for set_guard_deny and DB errors)
-//   - auth_user     : IAP ES256 JWT or OIDC Bearer guard -> sets ctx "email"
-//   - require_role  : Postgres User RBAC guard (portal | staff | admin) -> sets ctx user_id, user_name, is_admin, is_ext
+//   - auth_user     : IAP ES256 JWT, OIDC Bearer, or HttpOnly session cookie guard -> sets ctx "email"
+//   - require_role  : Postgres User RBAC guard (portal | tenant_admin | staff | admin) -> sets ctx user_id, user_name, is_admin, is_ext
 //   - h_livez       : /livez handler
 //   - h_shallow     : /healthz and /healthz/shallow handler
 //   - h_readyz      : /readyz DB ping handler
@@ -31,10 +36,11 @@ I err fail
 X # ProblemDetails type:str title:str status:int detail:str code:str
 
 X : str_eq:int a:str b:str
-    ? = sl $ a sl $ b
-        ? = sf $ a $ b 0
-            1
-            0
+    . ? = sl $ a sl $ b
+        0
+        R 0
+    ? = sf $ a $ b 0
+        1
         0
 
 X : problem:int req:handle status:int title:str code:str detail:str
@@ -50,104 +56,91 @@ X : deny_err:int req:handle
     L c @0 code
     L raw_m @0 msg
     L m ? = sl $ raw_m 0 "Request denied." $ raw_m
-    ? = $ c 409
-        @5 problem > req 409 "Conflict" "conflict" $ m
-        ? = $ c 400
-            @5 problem > req 400 "Bad Request" "bad_request" $ m
-            ? = $ c 401
-                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
-                ? = $ c 403
-                    @5 problem > req 403 "Forbidden" "forbidden" $ m
-                    ? = $ c 404
-                        @5 problem > req 404 "Not Found" "not_found" $ m
-                        ? = $ c 503
-                            @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
-                            ? = $ c 504
-                                @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
-                                @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+    match $ c 7
+        409 @5 problem > req 409 "Conflict" "conflict" $ m
+        400 @5 problem > req 400 "Bad Request" "bad_request" $ m
+        401 @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+        403 @5 problem > req 403 "Forbidden" "forbidden" $ m
+        404 @5 problem > req 404 "Not Found" "not_found" $ m
+        503 @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+        504 @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
+        @5 problem > req 500 "Internal Server Error" "internal_error" $ m
 
 // Extract `session=<jwt>` value from an HTTP Cookie header (exact cookie name match).
 : extract_session_cookie:str cookie_hdr:str
-    ? = sl $ cookie_hdr 0
-        ""
-        L padded sc "; " $ cookie_hdr
-        L idx sf $ padded "; session="
-        ? lt $ idx 0
-            ""
-            L start + $ idx 10
-            L rest ss $ padded $ start - sl $ padded $ start
-            L semi sf $ rest ";"
-            ? lt $ semi 0
-                $ rest
-                ss $ rest 0 $ semi
+    . ? = sl $ cookie_hdr 0
+        R ""
+        0
+    L padded sc "; " $ cookie_hdr
+    L idx sf $ padded "; session="
+    . ? lt $ idx 0
+        R ""
+        0
+    L start + $ idx 10
+    L rest ss $ padded $ start - sl $ padded $ start
+    L semi sf $ rest ";"
+    ? lt $ semi 0
+        $ rest
+        ss $ rest 0 $ semi
 
 X : auth_user:int req:handle
     L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
-    ? gt sl $ iap_hdr 0
+    . ? gt sl $ iap_hdr 0
         L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
-        ? = $ c1 0
-            0
-            @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
-        L auth_hdr hdr $ req "authorization"
-        ? gt sl $ auth_hdr 7
-            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
-            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
-            ? = $ c2 0
-                0
-                @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
-            L ctok @1 extract_session_cookie hdr $ req "cookie"
-            ? gt sl $ ctok 0
-                L c3 @3 verify $ ctok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
-                ? = $ c3 0
-                    0
-                    @3 set_ctx_str $ req "email" @2 claim $ c3 "email"
-                @2 fail 401 "Valid IAP, OIDC Bearer token, or session cookie required."
+        R ? = $ c1 0 0 @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
+        0
+    L auth_hdr hdr $ req "authorization"
+    . ? gt sl $ auth_hdr 7
+        L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+        L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+        R ? = $ c2 0 0 @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
+        0
+    L ctok @1 extract_session_cookie hdr $ req "cookie"
+    . ? gt sl $ ctok 0
+        L c3 @3 verify $ ctok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+        R ? = $ c3 0 0 @3 set_ctx_str $ req "email" @2 claim $ c3 "email"
+        0
+    @2 fail 401 "Valid IAP, OIDC Bearer token, or session cookie required."
 
 X : require_role:int req:handle wanted:str
     L email @2 ctx_str $ req "email"
-    ? = $ email 0
-        @2 fail 401 "Authentication required."
-        L db @2 connect "postgresql" env "DATABASE_URL"
-        ? = $ db 0
-            0
-            L p N CommonEmailParam 1
-            . S $ p email 0 $ email
-            L rows @4 query $ db """
-                SELECT
-                  "id" AS uid, "name" AS uname,
-                  CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
-                  CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
-                FROM "User"
-                WHERE lower("email") = lower(:email)
-                LIMIT 1
-            """ "CommonCallerRow" $ p
-            ? = $ rows 0
-                0
-                ? = sl $ rows 0
-                    @2 fail 403 "User not provisioned."
-                    L uid sc "" G $ rows uid 0
-                    L uname sc "" G $ rows uname 0
-                    L is_admin G $ rows is_admin 0
-                    L is_ext G $ rows is_ext 0
-                    . @3 set_ctx_str $ req "user_id" $ uid
-                    . @3 set_ctx_str $ req "user_name" $ uname
-                    . @3 set_ctx_int $ req "is_admin" $ is_admin
-                    . @3 set_ctx_int $ req "is_ext" $ is_ext
-                    ? @2 str_eq $ wanted "portal"
-                        1
-                        ? @2 str_eq $ wanted "tenant_admin"
-                            ? = $ is_admin 1
-                                1
-                                ? = $ is_ext 1
-                                    1
-                                    @2 fail 403 "Admin or tenant admin access required."
-                            ? = $ is_ext 1
-                                @2 fail 403 "Internal staff access required."
-                                ? @2 str_eq $ wanted "admin"
-                                    ? = $ is_admin 1
-                                        1
-                                        @2 fail 403 "Admin privileges required."
-                                    1
+    . ? = $ email 0
+        R @2 fail 401 "Authentication required."
+        0
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    . ? = $ db 0
+        R 0
+        0
+    L p N CommonEmailParam 1
+    . S $ p email 0 $ email
+    L rows @4 query $ db """
+        SELECT
+          "id" AS uid, "name" AS uname,
+          CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
+          CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
+        FROM "User"
+        WHERE lower("email") = lower(:email)
+        LIMIT 1
+    """ "CommonCallerRow" $ p
+    . ? = $ rows 0
+        R 0
+        0
+    . ? = sl $ rows 0
+        R @2 fail 403 "User not provisioned."
+        0
+    L uid sc "" G $ rows uid 0
+    L uname sc "" G $ rows uname 0
+    L is_admin G $ rows is_admin 0
+    L is_ext G $ rows is_ext 0
+    . @3 set_ctx_str $ req "user_id" $ uid
+    . @3 set_ctx_str $ req "user_name" $ uname
+    . @3 set_ctx_int $ req "is_admin" $ is_admin
+    . @3 set_ctx_int $ req "is_ext" $ is_ext
+    match $ wanted 3
+        "portal" 1
+        "tenant_admin" ? = $ is_admin 1 1 ? = $ is_ext 1 1 @2 fail 403 "Admin or tenant admin access required."
+        "admin" ? = $ is_ext 1 @2 fail 403 "Internal staff access required." ? = $ is_admin 1 1 @2 fail 403 "Admin privileges required."
+        ? = $ is_ext 1 @2 fail 403 "Internal staff access required." 1
 
 X : h_livez:int req:handle
     @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
@@ -157,14 +150,16 @@ X : h_shallow:int req:handle
 
 : probe_db:int req:handle check_name:str
     L db @2 connect "postgresql" env "DATABASE_URL"
-    ? = $ db 0
-        @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
-        L p N CommonDummyParam 1
-        . S $ p val 0 1
-        L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "CommonPingRow" $ p
-        ? = $ rows 0
-            @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
-            @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
+    . ? = $ db 0
+        R @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
+        0
+    L p N CommonDummyParam 1
+    . S $ p val 0 1
+    L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "CommonPingRow" $ p
+    . ? = $ rows 0
+        R @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
+        0
+    @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
 
 X : h_readyz:int req:handle
     @2 probe_db > req "readiness"

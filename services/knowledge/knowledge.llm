@@ -1,9 +1,10 @@
 // Spearmint Knowledge Domain Service (/api/v2/knowledge)
 // Contract: packages/contracts/v2/domains/knowledge.yaml
 //
-// Uses llmlang v1.1.1 features:
-//   - Route guards (M "guard" "auth_user" + M "guard" "require_role:staff|admin"), typed ctx_str/set_ctx_str, set_guard_deny
-//   - Mandatory static types across shapes, params (handle), and return types
+// Uses llmlang v1.1.1 idioms:
+//   - Early return (`R`) to flatten DB/validation/not-found guards
+//   - Multi-way `match` for HTTP status-code dispatch
+//   - Route guards (M "guard" "auth_user" + M "guard" "require_role:staff|admin")
 //   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)
 //   - Row-oriented JSON serialization (jpo/jpa) + :json raw fields on ArticleDto and PersonalNoteDto
 
@@ -34,7 +35,6 @@ I spearmint_common h_shallow
 I spearmint_common h_readyz
 I spearmint_common h_deep
 
-// Typed shapes (no identifier may start with reserved single-letter tokens N G S M X L I)
 # DummyParam val:int
 # EmailParam email:str
 # KeyParam id:str
@@ -48,10 +48,6 @@ I spearmint_common h_deep
 # ViewContextDto scope:str label:str clientId:str clientName:str
 # ArticleDto id:str clientId:str clientName:str title:str slug:str body:str published:bool tags:json createdAt:str updatedAt:str
 # PersonalNoteDto id:str title:str note:str favourited:bool createdAt:str updatedAt:str
-
-// --- Helpers & RFC 9457 Problem Details ---
-
-// --- Tripartite Health & Readiness Probes (public) ---
 
 // --- Shared Typed Projection & CNAME Tenant Resolution ---
 
@@ -73,11 +69,13 @@ I spearmint_common h_deep
           AND d."surface"::text IN ('kb', 'both')
         LIMIT 1
     """ "TextRow" $ p
-    ? = $ rows 0
-        ""
-        ? = sl $ rows 0
-            ""
-            sc "" G $ rows id 0
+    . ? = $ rows 0
+        R ""
+        0
+    . ? = sl $ rows 0
+        R ""
+        0
+    sc "" G $ rows id 0
 
 : query_article:ArticleDto db:handle aid:str
     L p N KeyParam 1
@@ -99,74 +97,82 @@ I spearmint_common h_deep
 
 : h_list_public_articles:int req:handle
     L db @2 connect "postgresql" env "DATABASE_URL"
-    ? = $ db 0
-        @1 deny_err > req
-        L cid @2 resolve_host_client_id $ db $ req
-        ? = sl $ cid 0
-            @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
-            L p N KeyParam 1
-            . S $ p id 0 $ cid
-            L vctx @4 query $ db """
-                SELECT
-                  'public_tenant'::text AS scope,
-                  ('Public KB: ' || c."name")::text AS label,
-                  c."id" AS "clientId",
-                  c."name" AS "clientName"
-                FROM "Client" c
-                WHERE c."id" = :id
-                LIMIT 1
-            """ "ViewContextDto" $ p
-            ? = $ vctx 0
-                @1 deny_err > req
-                L rows @4 query $ db """
-                    SELECT
-                      k."id", k."clientId", COALESCE(c."name", '') AS "clientName",
-                      k."title", k."slug", k."content" AS body,
-                      k."public" AS published,
-                      COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
-                      to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-                      to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-                    FROM "knowledgeBase" k
-                    JOIN "Client" c ON c."id" = k."clientId"
-                    WHERE k."clientId" = :id AND k."public" = true
-                    ORDER BY k."updatedAt" DESC
-                """ "ArticleDto" $ p
-                ? = $ rows 0
-                    @1 deny_err > req
-                    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
-                    L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
-                    @4 reply > req 200 $ rh $ body
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L cid @2 resolve_host_client_id $ db $ req
+    . ? = sl $ cid 0
+        R @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
+        0
+    L p N KeyParam 1
+    . S $ p id 0 $ cid
+    L vctx @4 query $ db """
+        SELECT
+          'public_tenant'::text AS scope,
+          ('Public KB: ' || c."name")::text AS label,
+          c."id" AS "clientId",
+          c."name" AS "clientName"
+        FROM "Client" c
+        WHERE c."id" = :id
+        LIMIT 1
+    """ "ViewContextDto" $ p
+    . ? = $ vctx 0
+        R @1 deny_err > req
+        0
+    L rows @4 query $ db """
+        SELECT
+          k."id", k."clientId", COALESCE(c."name", '') AS "clientName",
+          k."title", k."slug", k."content" AS body,
+          k."public" AS published,
+          COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+          to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "knowledgeBase" k
+        JOIN "Client" c ON c."id" = k."clientId"
+        WHERE k."clientId" = :id AND k."public" = true
+        ORDER BY k."updatedAt" DESC
+    """ "ArticleDto" $ p
+    . ? = $ rows 0
+        R @1 deny_err > req
+        0
+    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
+    L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+    @4 reply > req 200 $ rh $ body
 
 : h_get_public_article:int req:handle slug:str
     L db @2 connect "postgresql" env "DATABASE_URL"
-    ? = $ db 0
-        @1 deny_err > req
-        L cid @2 resolve_host_client_id $ db $ req
-        ? = sl $ cid 0
-            @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
-            L p N ClientSlugParam 1
-            . S $ p cid 0 $ cid
-            . S $ p slug 0 $ slug
-            L rows @4 query $ db """
-                SELECT
-                  k."id", k."clientId", COALESCE(c."name", '') AS "clientName",
-                  k."title", k."slug", k."content" AS body,
-                  k."public" AS published,
-                  COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
-                  to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-                  to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-                FROM "knowledgeBase" k
-                JOIN "Client" c ON c."id" = k."clientId"
-                WHERE k."clientId" = :cid AND k."slug" = :slug AND k."public" = true
-                LIMIT 1
-            """ "ArticleDto" $ p
-            ? = $ rows 0
-                @1 deny_err > req
-                ? = sl $ rows 0
-                    @5 problem > req 404 "Not Found" "article_not_found" "Published article not found."
-                    @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L cid @2 resolve_host_client_id $ db $ req
+    . ? = sl $ cid 0
+        R @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
+        0
+    L p N ClientSlugParam 1
+    . S $ p cid 0 $ cid
+    . S $ p slug 0 $ slug
+    L rows @4 query $ db """
+        SELECT
+          k."id", k."clientId", COALESCE(c."name", '') AS "clientName",
+          k."title", k."slug", k."content" AS body,
+          k."public" AS published,
+          COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+          to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "knowledgeBase" k
+        JOIN "Client" c ON c."id" = k."clientId"
+        WHERE k."clientId" = :cid AND k."slug" = :slug AND k."public" = true
+        LIMIT 1
+    """ "ArticleDto" $ p
+    . ? = $ rows 0
+        R @1 deny_err > req
+        0
+    . ? = sl $ rows 0
+        R @5 problem > req 404 "Not Found" "article_not_found" "Published article not found."
+        0
+    @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
-// --- Staff Article Authoring Handlers (cross-tenant by default) ---
+// --- Staff Article Authoring Handlers (cross-tenant by default, optional X-Spearmint-Client-Id scoping) ---
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
@@ -174,187 +180,202 @@ M "guard" "require_role:staff"
     L raw_cid hdr $ req "x-spearmint-client-id"
     L cid ? gt sl $ raw_cid 0 $ raw_cid hdr $ req "x-tenant-id"
     L db @2 connect "postgresql" env "DATABASE_URL"
-    ? = $ db 0
-        @1 deny_err > req
-        L p N ScopeFilterParam 1
-        . S $ p cid 0 $ cid
-        L vctx @4 query $ db """
-            WITH inp AS (SELECT NULLIF(trim(:cid::text), '') AS cid)
-            SELECT
-              'tenant'::text AS scope,
-              ('Tenant: ' || c."name")::text AS label,
-              c."id" AS "clientId",
-              c."name" AS "clientName"
-            FROM inp
-            JOIN "Client" c ON c."id" = inp.cid
-            WHERE inp.cid IS NOT NULL
-            UNION ALL
-            SELECT
-              'estate'::text AS scope,
-              'Estate-wide (All Tenants)'::text AS label,
-              null::text AS "clientId",
-              null::text AS "clientName"
-            FROM inp
-            WHERE inp.cid IS NULL
-            LIMIT 1
-        """ "ViewContextDto" $ p
-        ? = $ vctx 0
-            @1 deny_err > req
-            ? = sl $ vctx 0
-                @5 problem > req 404 "Not Found" "context_not_found" "Requested tenant context was not found."
-                L rows @4 query $ db """
-                    WITH inp AS (SELECT NULLIF(trim(:cid::text), '') AS cid)
-                    SELECT
-                      k."id", k."clientId", COALESCE(c."name", '') AS "clientName",
-                      k."title", k."slug", k."content" AS body,
-                      k."public" AS published,
-                      COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
-                      to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-                      to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-                    FROM "knowledgeBase" k
-                    CROSS JOIN inp
-                    JOIN "Client" c ON c."id" = k."clientId"
-                    WHERE inp.cid IS NULL OR k."clientId" = inp.cid
-                    ORDER BY k."updatedAt" DESC
-                """ "ArticleDto" $ p
-                ? = $ rows 0
-                    @1 deny_err > req
-                    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
-                    L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
-                    @4 reply > req 200 $ rh $ body
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L p N ScopeFilterParam 1
+    . S $ p cid 0 $ cid
+    L vctx @4 query $ db """
+        WITH inp AS (SELECT NULLIF(trim(:cid::text), '') AS cid)
+        SELECT
+          'tenant'::text AS scope,
+          ('Tenant: ' || c."name")::text AS label,
+          c."id" AS "clientId",
+          c."name" AS "clientName"
+        FROM inp
+        JOIN "Client" c ON c."id" = inp.cid
+        WHERE inp.cid IS NOT NULL
+        UNION ALL
+        SELECT
+          'estate'::text AS scope,
+          'Estate-wide (All Tenants)'::text AS label,
+          null::text AS "clientId",
+          null::text AS "clientName"
+        FROM inp
+        WHERE inp.cid IS NULL
+        LIMIT 1
+    """ "ViewContextDto" $ p
+    . ? = $ vctx 0
+        R @1 deny_err > req
+        0
+    . ? = sl $ vctx 0
+        R @5 problem > req 404 "Not Found" "context_not_found" "Requested tenant context was not found."
+        0
+    L rows @4 query $ db """
+        WITH inp AS (SELECT NULLIF(trim(:cid::text), '') AS cid)
+        SELECT
+          k."id", k."clientId", COALESCE(c."name", '') AS "clientName",
+          k."title", k."slug", k."content" AS body,
+          k."public" AS published,
+          COALESCE(array_to_json(k."tags"), '[]'::json)::text AS tags,
+          to_char(k."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(k."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "knowledgeBase" k
+        CROSS JOIN inp
+        JOIN "Client" c ON c."id" = k."clientId"
+        WHERE inp.cid IS NULL OR k."clientId" = inp.cid
+        ORDER BY k."updatedAt" DESC
+    """ "ArticleDto" $ p
+    . ? = $ rows 0
+        R @1 deny_err > req
+        0
+    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
+    L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+    @4 reply > req 200 $ rh $ body
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_create_article:int req:handle
     L uname @2 ctx_str $ req "user_name"
     L raw @1 body $ req
-    ? = $ raw 0
-        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
-        L bstr @1 to_str $ raw
-        L db @2 connect "postgresql" env "DATABASE_URL"
-        ? = $ db 0
-            @1 deny_err > req
-            L p N AuthorBodyParam 1
-            . S $ p author 0 $ uname
-            . S $ p payload 0 $ bstr
-            L created @4 query $ db """
-                WITH j AS (SELECT :payload::jsonb AS d),
-                req_cid AS (SELECT NULLIF(trim(COALESCE(j.d->>'clientId', '')), '') AS cid FROM j),
-                c_ok AS (
-                  SELECT c."id" FROM "Client" c, req_cid
-                  WHERE c."id" = req_cid.cid
-                  LIMIT 1
-                ),
-                chk AS (
-                  SELECT CASE
-                    WHEN (SELECT cid FROM req_cid) IS NULL THEN 400
-                    WHEN length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
-                    WHEN NOT (jsonb_exists(j.d, 'body') AND jsonb_typeof(j.d->'body') = 'string') THEN 400
-                    WHEN NOT EXISTS (SELECT 1 FROM c_ok) THEN 404
-                    ELSE 201
-                  END AS code_num
-                  FROM j
-                ),
-                ins AS (
-                  INSERT INTO "knowledgeBase" ("id", "createdAt", "updatedAt", "clientId", "title", "slug", "content", "tags", "author", "public")
-                  SELECT
-                    gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                    c_ok."id",
-                    trim(j.d->>'title'),
-                    COALESCE(
-                      NULLIF(trim(j.d->>'slug'), ''),
-                      trim(both '-' from regexp_replace(lower(trim(j.d->>'title')), '[^a-z0-9]+', '-', 'g'))
-                    ),
-                    j.d->>'body',
-                    CASE WHEN jsonb_typeof(j.d->'tags') = 'array'
-                      THEN ARRAY(SELECT elem FROM jsonb_array_elements_text(j.d->'tags') AS elem)
-                      ELSE ARRAY[]::text[]
-                    END,
-                    :author,
-                    COALESCE((j.d->>'published')::boolean, false)
-                  FROM j, c_ok, chk
-                  WHERE chk.code_num = 201
-                  RETURNING "id"
-                )
-                SELECT chk.code_num, COALESCE((SELECT "id" FROM ins), '') AS id FROM chk
-            """ "StatusIdRow" $ p
-            ? = $ created 0
-                @1 deny_err > req
-                L st_code G $ created code_num 0
-                ? = $ st_code 400
-                    @5 problem > req 400 "Bad Request" "missing_required_fields" "Valid clientId, title, and body are required."
-                    ? = $ st_code 404
-                        @5 problem > req 404 "Not Found" "client_not_found" "Target tenant (clientId) not found."
-                        L full @2 query_article $ db G $ created id 0
-                        ? = $ full 0
-                            @1 deny_err > req
-                            @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
+    . ? = $ raw 0
+        R @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        0
+    L bstr @1 to_str $ raw
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L p N AuthorBodyParam 1
+    . S $ p author 0 $ uname
+    . S $ p payload 0 $ bstr
+    L created @4 query $ db """
+        WITH j AS (SELECT :payload::jsonb AS d),
+        req_cid AS (SELECT NULLIF(trim(COALESCE(j.d->>'clientId', '')), '') AS cid FROM j),
+        c_ok AS (
+          SELECT c."id" FROM "Client" c, req_cid
+          WHERE c."id" = req_cid.cid
+          LIMIT 1
+        ),
+        chk AS (
+          SELECT CASE
+            WHEN (SELECT cid FROM req_cid) IS NULL THEN 400
+            WHEN length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
+            WHEN NOT (jsonb_exists(j.d, 'body') AND jsonb_typeof(j.d->'body') = 'string') THEN 400
+            WHEN NOT EXISTS (SELECT 1 FROM c_ok) THEN 404
+            ELSE 201
+          END AS code_num
+          FROM j
+        ),
+        ins AS (
+          INSERT INTO "knowledgeBase" ("id", "createdAt", "updatedAt", "clientId", "title", "slug", "content", "tags", "author", "public")
+          SELECT
+            gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+            c_ok."id",
+            trim(j.d->>'title'),
+            COALESCE(
+              NULLIF(trim(j.d->>'slug'), ''),
+              trim(both '-' from regexp_replace(lower(trim(j.d->>'title')), '[^a-z0-9]+', '-', 'g'))
+            ),
+            j.d->>'body',
+            CASE WHEN jsonb_typeof(j.d->'tags') = 'array'
+              THEN ARRAY(SELECT elem FROM jsonb_array_elements_text(j.d->'tags') AS elem)
+              ELSE ARRAY[]::text[]
+            END,
+            :author,
+            COALESCE((j.d->>'published')::boolean, false)
+          FROM j, c_ok, chk
+          WHERE chk.code_num = 201
+          RETURNING "id"
+        )
+        SELECT chk.code_num, COALESCE((SELECT "id" FROM ins), '') AS id FROM chk
+    """ "StatusIdRow" $ p
+    . ? = $ created 0
+        R @1 deny_err > req
+        0
+    L st_code G $ created code_num 0
+    . match $ st_code 2
+        400 R @5 problem > req 400 "Bad Request" "missing_required_fields" "Valid clientId, title, and body are required."
+        404 R @5 problem > req 404 "Not Found" "client_not_found" "Target tenant (clientId) not found."
+        0
+    L full @2 query_article $ db G $ created id 0
+    . ? = $ full 0
+        R @1 deny_err > req
+        0
+    @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_update_article:int req:handle aid:str
     L raw @1 body $ req
-    ? = $ raw 0
-        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
-        L bstr @1 to_str $ raw
-        L db @2 connect "postgresql" env "DATABASE_URL"
-        ? = $ db 0
-            @1 deny_err > req
-            L p N KeyBodyParam 1
-            . S $ p id 0 $ aid
-            . S $ p payload 0 $ bstr
-            L upd @4 query $ db """
-                WITH j AS (SELECT :payload::jsonb AS d),
-                chk AS (
-                  SELECT CASE
-                    WHEN NOT EXISTS (SELECT 1 FROM "knowledgeBase" WHERE "id" = :id) THEN 404
-                    WHEN jsonb_exists(j.d, 'title') AND length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
-                    WHEN jsonb_exists(j.d, 'slug') AND length(trim(COALESCE(j.d->>'slug', ''))) = 0 THEN 400
-                    WHEN jsonb_exists(j.d, 'body') AND jsonb_typeof(j.d->'body') <> 'string' THEN 400
-                    ELSE 200
-                  END AS code_num
-                  FROM j
-                ),
-                do_upd AS (
-                  UPDATE "knowledgeBase" k SET
-                    "title" = CASE WHEN jsonb_exists(j.d, 'title') THEN trim(j.d->>'title') ELSE k."title" END,
-                    "slug" = CASE WHEN jsonb_exists(j.d, 'slug') THEN trim(j.d->>'slug') ELSE k."slug" END,
-                    "content" = CASE WHEN jsonb_exists(j.d, 'body') THEN j.d->>'body' ELSE k."content" END,
-                    "public" = CASE WHEN jsonb_exists(j.d, 'published') THEN (j.d->>'published')::boolean ELSE k."public" END,
-                    "tags" = CASE WHEN jsonb_exists(j.d, 'tags') AND jsonb_typeof(j.d->'tags') = 'array' THEN ARRAY(SELECT elem FROM jsonb_array_elements_text(j.d->'tags') AS elem) ELSE k."tags" END,
-                    "updatedAt" = CURRENT_TIMESTAMP
-                  FROM j, chk
-                  WHERE k."id" = :id AND chk.code_num = 200
-                  RETURNING k."id"
-                )
-                SELECT chk.code_num, COALESCE((SELECT "id" FROM do_upd), '') AS id FROM chk
-            """ "StatusIdRow" $ p
-            ? = $ upd 0
-                @1 deny_err > req
-                L st_code G $ upd code_num 0
-                ? = $ st_code 404
-                    @5 problem > req 404 "Not Found" "article_not_found" "Article not found."
-                    ? = $ st_code 400
-                        @5 problem > req 400 "Bad Request" "invalid_article_update" "Invalid title, slug, or body."
-                        L full @2 query_article $ db $ aid
-                        ? = $ full 0
-                            @1 deny_err > req
-                            @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+    . ? = $ raw 0
+        R @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        0
+    L bstr @1 to_str $ raw
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L p N KeyBodyParam 1
+    . S $ p id 0 $ aid
+    . S $ p payload 0 $ bstr
+    L upd @4 query $ db """
+        WITH j AS (SELECT :payload::jsonb AS d),
+        chk AS (
+          SELECT CASE
+            WHEN NOT EXISTS (SELECT 1 FROM "knowledgeBase" WHERE "id" = :id) THEN 404
+            WHEN jsonb_exists(j.d, 'title') AND length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
+            WHEN jsonb_exists(j.d, 'slug') AND length(trim(COALESCE(j.d->>'slug', ''))) = 0 THEN 400
+            WHEN jsonb_exists(j.d, 'body') AND jsonb_typeof(j.d->'body') <> 'string' THEN 400
+            ELSE 200
+          END AS code_num
+          FROM j
+        ),
+        do_upd AS (
+          UPDATE "knowledgeBase" k SET
+            "title" = CASE WHEN jsonb_exists(j.d, 'title') THEN trim(j.d->>'title') ELSE k."title" END,
+            "slug" = CASE WHEN jsonb_exists(j.d, 'slug') THEN trim(j.d->>'slug') ELSE k."slug" END,
+            "content" = CASE WHEN jsonb_exists(j.d, 'body') THEN j.d->>'body' ELSE k."content" END,
+            "public" = CASE WHEN jsonb_exists(j.d, 'published') THEN (j.d->>'published')::boolean ELSE k."public" END,
+            "tags" = CASE WHEN jsonb_exists(j.d, 'tags') AND jsonb_typeof(j.d->'tags') = 'array' THEN ARRAY(SELECT elem FROM jsonb_array_elements_text(j.d->'tags') AS elem) ELSE k."tags" END,
+            "updatedAt" = CURRENT_TIMESTAMP
+          FROM j, chk
+          WHERE k."id" = :id AND chk.code_num = 200
+          RETURNING k."id"
+        )
+        SELECT chk.code_num, COALESCE((SELECT "id" FROM do_upd), '') AS id FROM chk
+    """ "StatusIdRow" $ p
+    . ? = $ upd 0
+        R @1 deny_err > req
+        0
+    L st_code G $ upd code_num 0
+    . match $ st_code 2
+        404 R @5 problem > req 404 "Not Found" "article_not_found" "Article not found."
+        400 R @5 problem > req 400 "Bad Request" "invalid_article_update" "Invalid title, slug, or body."
+        0
+    L full @2 query_article $ db $ aid
+    . ? = $ full 0
+        R @1 deny_err > req
+        0
+    @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_article:int req:handle aid:str
     L db @2 connect "postgresql" env "DATABASE_URL"
-    ? = $ db 0
-        @1 deny_err > req
-        L p N KeyParam 1
-        . S $ p id 0 $ aid
-        L n @3 exec $ db """DELETE FROM "knowledgeBase" WHERE "id" = :id""" $ p
-        ? lt $ n 0
-            @1 deny_err > req
-            ? = $ n 0
-                @5 problem > req 404 "Not Found" "article_not_found" "Article not found."
-                @4 reply > req 204 "" ""
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L p N KeyParam 1
+    . S $ p id 0 $ aid
+    L n @3 exec $ db """DELETE FROM "knowledgeBase" WHERE "id" = :id""" $ p
+    . ? lt $ n 0
+        R @1 deny_err > req
+        0
+    . ? = $ n 0
+        R @5 problem > req 404 "Not Found" "article_not_found" "Article not found."
+        0
+    @4 reply > req 204 "" ""
 
 // --- Staff Notebooks Handlers (strictly scoped to caller's userId) ---
 
@@ -363,59 +384,65 @@ M "guard" "require_role:staff"
 : h_list_notebooks:int req:handle
     L uid @2 ctx_str $ req "user_id"
     L db @2 connect "postgresql" env "DATABASE_URL"
-    ? = $ db 0
-        @1 deny_err > req
-        L p N KeyParam 1
-        . S $ p id 0 $ uid
-        L rows @4 query $ db """
-            SELECT
-              n."id", n."title", n."note",
-              n."Favourited" AS favourited,
-              to_char(n."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-              to_char(n."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-            FROM "Notes" n
-            WHERE n."userId" = :id
-            ORDER BY n."updatedAt" DESC
-        """ "PersonalNoteDto" $ p
-        ? = $ rows 0
-            @1 deny_err > req
-            @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L p N KeyParam 1
+    . S $ p id 0 $ uid
+    L rows @4 query $ db """
+        SELECT
+          n."id", n."title", n."note",
+          n."Favourited" AS favourited,
+          to_char(n."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char(n."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+        FROM "Notes" n
+        WHERE n."userId" = :id
+        ORDER BY n."updatedAt" DESC
+    """ "PersonalNoteDto" $ p
+    . ? = $ rows 0
+        R @1 deny_err > req
+        0
+    @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_create_notebook:int req:handle
     L uid @2 ctx_str $ req "user_id"
     L raw @1 body $ req
-    ? = $ raw 0
-        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
-        L bstr @1 to_str $ raw
-        L db @2 connect "postgresql" env "DATABASE_URL"
-        ? = $ db 0
-            @1 deny_err > req
-            L p N KeyBodyParam 1
-            . S $ p id 0 $ uid
-            . S $ p payload 0 $ bstr
-            L rows @4 query $ db """
-                WITH j AS (SELECT :payload::jsonb AS d)
-                INSERT INTO "Notes" ("id", "createdAt", "updatedAt", "title", "note", "Favourited", "userId")
-                SELECT
-                  gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                  trim(j.d->>'title'), j.d->>'note',
-                  COALESCE((j.d->>'favourited')::boolean, false), :id
-                FROM j
-                WHERE length(trim(COALESCE(j.d->>'title', ''))) > 0
-                  AND jsonb_exists(j.d, 'note')
-                  AND jsonb_typeof(j.d->'note') = 'string'
-                RETURNING
-                  "id", "title", "note", "Favourited" AS favourited,
-                  to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-                  to_char("updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-            """ "PersonalNoteDto" $ p
-            ? = $ rows 0
-                @1 deny_err > req
-                ? = sl $ rows 0
-                    @5 problem > req 400 "Bad Request" "missing_required_fields" "Both title and note are required."
-                    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+    . ? = $ raw 0
+        R @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        0
+    L bstr @1 to_str $ raw
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    . ? = $ db 0
+        R @1 deny_err > req
+        0
+    L p N KeyBodyParam 1
+    . S $ p id 0 $ uid
+    . S $ p payload 0 $ bstr
+    L rows @4 query $ db """
+        WITH j AS (SELECT :payload::jsonb AS d)
+        INSERT INTO "Notes" ("id", "createdAt", "updatedAt", "title", "note", "Favourited", "userId")
+        SELECT
+          gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+          trim(j.d->>'title'), j.d->>'note',
+          COALESCE((j.d->>'favourited')::boolean, false), :id
+        FROM j
+        WHERE length(trim(COALESCE(j.d->>'title', ''))) > 0
+          AND jsonb_exists(j.d, 'note')
+          AND jsonb_typeof(j.d->'note') = 'string'
+        RETURNING
+          "id", "title", "note", "Favourited" AS favourited,
+          to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+          to_char("updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+    """ "PersonalNoteDto" $ p
+    . ? = $ rows 0
+        R @1 deny_err > req
+        0
+    . ? = sl $ rows 0
+        R @5 problem > req 400 "Bad Request" "missing_required_fields" "Both title and note are required."
+        0
+    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in knowledge domain."
