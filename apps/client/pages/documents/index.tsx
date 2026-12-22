@@ -11,6 +11,7 @@ import {
 import { getCookie } from "cookies-next";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
+import { v2Json } from "~lib/v2-api";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -60,23 +61,17 @@ function isThisMonth(date, today) {
   );
 }
 
-async function fetchNotebooks(token) {
-  const res = await fetch(`/api/v1/notebooks/all`, {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  }).then((res) => res.json());
-
-  if (res.status) {
+async function fetchNotebooks() {
+  try {
+    const data = await v2Json<{ items: any[] }>(`/api/v2/knowledge/notebooks`);
+    return { notebooks: data.items || [] };
+  } catch (err: any) {
     toast({
       title: "Error",
-      description: "You do not have permission to view this resource.",
+      description: err?.message || "You do not have permission to view this resource.",
     });
+    throw err;
   }
-
-  return res;
 }
 
 export default function NoteBooksIndex() {
@@ -84,32 +79,32 @@ export default function NoteBooksIndex() {
   const [sortBy, setSortBy] = useState("updatedAt");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const token = getCookie("session");
   const { data, isLoading, isError } = useQuery({
     queryKey: ["getUsersNotebooks"],
-    queryFn: () => fetchNotebooks(token),
+    queryFn: () => fetchNotebooks(),
   });
 
   const router = useRouter();
 
   async function createNew() {
-    await fetch(`/api/v1/notebook/note/create`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        title: "Untitled",
-        content: "",
-      }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success && res.id) {
-          router.push(`/documents/${res.id}`);
-        }
+    try {
+      const created = await v2Json<{ id: string }>(`/api/v2/knowledge/notebooks`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Untitled",
+          note: "",
+        }),
       });
+      if (created?.id) {
+        router.push(`/documents/${created.id}`);
+      }
+    } catch (err: any) {
+      toast({
+        title: "Error",
+        description: err?.message || "Failed to create notebook.",
+        variant: "destructive",
+      });
+    }
   }
 
   const sortedAndFilteredNotebooks = (notebooks) => {

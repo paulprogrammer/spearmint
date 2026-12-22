@@ -11,6 +11,7 @@ import { toast } from "@/shadcn/hooks/use-toast";
 import { Link2 } from "lucide-react";
 import { useRouter } from "~lib/router";
 import { getKnowledgeBaseUrl } from "~lib/runtime-config";
+import { v2Json } from "~lib/v2-api";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
@@ -66,18 +67,17 @@ async function fetchArticlesPublic(searchQuery: string) {
   if (searchQuery && searchQuery.trim().length > 0) {
     params.set("q", searchQuery.trim());
   }
-
-  const res = await fetch(
-    `/api/v1/knowledge-base/public?${params.toString()}`,
-    {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    }
-  ).then((res) => res.json());
-
-  return res;
+  const qs = params.toString();
+  const data = await v2Json<{ items: any[] }>(
+    `/api/v2/knowledge/public/articles${qs ? `?${qs}` : ""}`
+  );
+  return {
+    articles: (data.items || []).map((a) => ({
+      ...a,
+      content: a.body ?? a.content ?? "",
+      public: Boolean(a.published ?? a.public),
+    })),
+  };
 }
 
 function getPreview(content: string) {
@@ -124,8 +124,17 @@ export default function KnowledgeBaseIndex({
 
   const sortedAndFilteredArticles = (articles) => {
     if (!articles) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? articles.filter(
+          (a) =>
+            (a.title || "").toLowerCase().includes(q) ||
+            (a.content || "").toLowerCase().includes(q) ||
+            (a.slug || "").toLowerCase().includes(q)
+        )
+      : articles;
 
-    const sorted = [...articles].sort((a, b) => {
+    const sorted = [...filtered].sort((a, b) => {
       const dateA = new Date(a[sortBy]);
       const dateB = new Date(b[sortBy]);
       return dateB.getTime() - dateA.getTime();

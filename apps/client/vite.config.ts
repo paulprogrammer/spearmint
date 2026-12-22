@@ -47,6 +47,10 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 3002,
     proxy: {
+      "/api/v2/knowledge": {
+        target: process.env.KNOWLEDGE_URL || "http://localhost:3006",
+        changeOrigin: true,
+      },
       "/api/v1": {
         target: process.env.API_URL || "http://localhost:3001",
         changeOrigin: true,

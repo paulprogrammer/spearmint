@@ -27,19 +27,22 @@ Verifies:
 """
 
 import base64
+import http.server
 import json
 import os
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.4")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.5")
+KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
 API_IMAGE = os.environ.get(
     "API_IMAGE",
     "us-central1-docker.pkg.dev/bfc-sbx-pcw-g-adcf-0e2b/bfc-apps/pepperminto-api:0.3.1",
@@ -50,6 +53,99 @@ MIGRATE_IMAGE = os.environ.get(
 )
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 CHROMIUM_BIN = os.environ.get("CHROMIUM_BIN", shutil.which("chromium-browser") or shutil.which("chromium") or "")
+IAP_AUD = "/projects/12345/global/backendServices/spearmint"
+OIDC_CLIENT_ID = "spearmint-portal"
+IAP_KID = "client-e2e-iap-1"
+OIDC_KID = "client-e2e-oidc-1"
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def generate_es256_key(tmpdir: str, name: str, kid: str):
+    pem_path = os.path.join(tmpdir, f"{name}.pem")
+    subprocess.run(
+        ["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", pem_path],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    out = subprocess.check_output(
+        ["openssl", "ec", "-in", pem_path, "-text", "-noout"],
+        text=True,
+        stderr=subprocess.DEVNULL,
+    )
+    pub_hex = []
+    in_pub = False
+    for line in out.splitlines():
+        if line.strip().startswith("pub:"):
+            in_pub = True
+            continue
+        if in_pub:
+            if line.startswith("        ") or line.startswith("    "):
+                pub_hex.append(line.strip().replace(":", ""))
+            else:
+                break
+    pub_bytes = bytes.fromhex("".join(pub_hex))
+    x, y = pub_bytes[1:33], pub_bytes[33:65]
+    return pem_path, {"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": kid, "x": b64u(x), "y": b64u(y)}
+
+
+def der_sig_to_raw_p256(der: bytes) -> bytes:
+    idx = 2
+    r_len = der[idx + 1]
+    r = der[idx + 2 : idx + 2 + r_len]
+    idx = idx + 2 + r_len
+    s_len = der[idx + 1]
+    s = der[idx + 2 : idx + 2 + s_len]
+    return r[-32:].rjust(32, b"\x00") + s[-32:].rjust(32, b"\x00")
+
+
+def sign_es256(pem_path: str, kid: str, claims: dict) -> str:
+    hdr = b64u(json.dumps({"alg": "ES256", "typ": "JWT", "kid": kid}, separators=(",", ":")).encode())
+    payload = b64u(json.dumps(claims, separators=(",", ":")).encode())
+    proc = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", pem_path],
+        input=f"{hdr}.{payload}".encode("ascii"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    return f"{hdr}.{payload}.{b64u(der_sig_to_raw_p256(proc.stdout))}"
+
+
+def start_mock_idp(iap_jwk: dict, oidc_jwk: dict, host_alias: str):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            base = f"http://{host_alias}:{self.server.server_address[1]}"
+            if self.path == "/iap/jwks.json":
+                body = json.dumps({"keys": [iap_jwk]}).encode()
+            elif self.path == "/oidc/.well-known/openid-configuration":
+                body = json.dumps({
+                    "issuer": f"{base}/oidc",
+                    "jwks_uri": f"{base}/oidc/jwks.json",
+                    "token_endpoint": f"{base}/oidc/token",
+                }).encode()
+            elif self.path == "/oidc/jwks.json":
+                body = json.dumps({"keys": [oidc_jwk]}).encode()
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "max-age=300")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, srv.server_address[1]
 
 
 def free_port() -> int:
@@ -94,8 +190,8 @@ def http_req(url: str, method="GET", headers=None, data=None):
             return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
 
 
-def json_req(url: str, method="GET", token: str = None, payload=None):
-    hdrs = {"Content-Type": "application/json"}
+def json_req(url: str, method="GET", token: str = None, payload=None, extra_headers=None):
+    hdrs = {"Content-Type": "application/json", **(extra_headers or {})}
     if token:
         hdrs["Authorization"] = f"Bearer {token}"
     body = json.dumps(payload).encode() if payload is not None else None
@@ -107,7 +203,12 @@ def json_req(url: str, method="GET", token: str = None, payload=None):
     return st, rh, parsed
 
 
-def dump_dom(url: str, virtual_time_budget_ms: int = 5000, session_cookie: str = None) -> str:
+def dump_dom(
+    url: str,
+    virtual_time_budget_ms: int = 5000,
+    session_cookie: str = None,
+    extra_headers: dict = None,
+) -> str:
     if not CHROMIUM_BIN:
         raise RuntimeError("No chromium binary found for DOM verification")
     if not session_cookie:
@@ -152,7 +253,7 @@ def dump_dom(url: str, virtual_time_budget_ms: int = 5000, session_cookie: str =
         parsed = urllib.parse.urlparse(url)
         origin = f"{parsed.scheme}://{parsed.netloc}"
         node_script = """
-const [cdpPort, targetUrl, origin, token, waitMs] = process.argv.slice(1);
+const [cdpPort, targetUrl, origin, token, extraHdrsJson, waitMs] = process.argv.slice(1);
 (async () => {
   const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
   const page = pages.find(p => p.type === 'page') || pages[0];
@@ -176,6 +277,10 @@ const [cdpPort, targetUrl, origin, token, waitMs] = process.argv.slice(1);
   });
   await send('Network.enable');
   await send('Page.enable');
+  const extraHdrs = JSON.parse(extraHdrsJson || '{}');
+  if (Object.keys(extraHdrs).length > 0) {
+    await send('Network.setExtraHTTPHeaders', { headers: extraHdrs });
+  }
   await send('Network.setCookie', { name: 'session', value: token, url: origin, path: '/' });
   await send('Page.navigate', { url: targetUrl });
   await new Promise(r => setTimeout(r, Number(waitMs)));
@@ -188,7 +293,7 @@ const [cdpPort, targetUrl, origin, token, waitMs] = process.argv.slice(1);
 })().catch(err => { console.error(err); process.exit(1); });
 """
         proc = subprocess.run(
-            ["node", "-e", node_script, str(cdp_port), url, origin, session_cookie, str(virtual_time_budget_ms)],
+            ["node", "-e", node_script, str(cdp_port), url, origin, session_cookie, json.dumps(extra_headers or {}), str(virtual_time_budget_ms)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -212,6 +317,11 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         cls.net_name = f"spearmint-e2e-{os.getpid()}-{int(time.time())}"
         cls.tmpdir = tempfile.mkdtemp(prefix="spearmint-client-e2e-")
         cls.jwt_secret = base64.b64encode(os.urandom(32)).decode("ascii")
+        cls.iap_pem, iap_jwk = generate_es256_key(cls.tmpdir, "iap", IAP_KID)
+        cls.oidc_pem, oidc_jwk = generate_es256_key(cls.tmpdir, "oidc", OIDC_KID)
+        cls.idp_srv, cls.idp_port = start_mock_idp(iap_jwk, oidc_jwk, "host.containers.internal")
+        cls.idp_base = f"http://host.containers.internal:{cls.idp_port}"
+        cls.oidc_issuer = f"{cls.idp_base}/oidc"
 
         try:
             subprocess.run(["podman", "network", "create", cls.net_name], check=True, stdout=subprocess.DEVNULL)
@@ -277,6 +387,28 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             cls.containers.append(cls.api_cid)
             wait_http_200(f"http://127.0.0.1:{cls.api_port}/readyz", timeout=15.0)
 
+            # 3b. Start v2 Knowledge microservice (llmlang v1.1.1)
+            cls.kb_name = f"{cls.net_name}-knowledge"
+            cls.kb_cid = subprocess.check_output(
+                [
+                    "podman", "run", "-d", "--rm",
+                    "--network", cls.net_name,
+                    "--name", cls.kb_name,
+                    "--add-host=host.containers.internal:host-gateway",
+                    "-e", "KNOWLEDGE_PORT=3006",
+                    "-e", f"DATABASE_URL={cls.db_url}",
+                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
+                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
+                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
+                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
+                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+                    KNOWLEDGE_IMAGE,
+                ],
+                text=True,
+            ).strip()
+            cls.containers.append(cls.kb_cid)
+
             # 4. Start TWO instances of the exact same immutable client image with DIFFERENT runtime configs
             cls.client_a_port = free_port()
             cls.client_a_cfg = {
@@ -296,6 +428,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
+                    "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"BASE_URL={cls.client_a_cfg['BASE_URL']}",
                     "-e", f"DASHBOARD_URL={cls.client_a_cfg['DASHBOARD_URL']}",
                     "-e", f"KNOWLEDGE_BASE_URL={cls.client_a_cfg['KNOWLEDGE_BASE_URL']}",
@@ -324,6 +457,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
+                    "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"BASE_URL={cls.client_b_cfg['BASE_URL']}",
                     "-e", f"DASHBOARD_URL={cls.client_b_cfg['DASHBOARD_URL']}",
                     "-e", f"KNOWLEDGE_BASE_URL={cls.client_b_cfg['KNOWLEDGE_BASE_URL']}",
@@ -338,12 +472,23 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             cls.url_b = f"http://127.0.0.1:{cls.client_b_port}"
             wait_http_200(f"{cls.url_a}/readyz")
             wait_http_200(f"{cls.url_b}/readyz")
+            wait_http_200(f"{cls.url_a}/api/v2/knowledge/public/articles")
 
             # 5. Seed test data via Client A's Nginx proxy -> API -> Postgres
             cls._seed_test_data()
         except Exception:
             cls.tearDownClass()
             raise
+
+    @classmethod
+    def _iap_headers(cls, email: str) -> dict:
+        now = int(time.time())
+        tok = sign_es256(
+            cls.iap_pem,
+            IAP_KID,
+            {"iss": "https://cloud.google.com/iap", "aud": IAP_AUD, "sub": f"iap:{email}", "email": email, "iat": now - 5, "exp": now + 600},
+        )
+        return {"x-goog-iap-jwt-assertion": tok}
 
     @classmethod
     def _login(cls, email: str, password: str) -> tuple[str, dict]:
@@ -478,15 +623,15 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             "Bob Beta-Sec",
         )
 
-        # Create Knowledge Base content (2 published, 1 internal draft)
+        # Create Knowledge Base content via v2 Knowledge service (2 published, 1 internal draft)
+        cls.iap_admin = cls._iap_headers("admin@admin.com")
         kb_articles = [
             (
                 "kb_sso",
                 {
                     "title": "Getting Started with Spearmint SSO",
                     "slug": "getting-started-sso",
-                    "author": "Barefoot Support",
-                    "tags": "sso, oidc, iap",
+                    "tags": ["sso", "oidc", "iap"],
                     "body": "# SSO Guide\nUse Google IAP for staff and Authentik OIDC for customer portals.",
                     "published": True,
                 },
@@ -496,8 +641,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 {
                     "title": "Business Unit Access & Portal Guide",
                     "slug": "business-unit-portal-guide",
-                    "author": "Barefoot Support",
-                    "tags": "tenancy, portal",
+                    "tags": ["tenancy", "portal"],
                     "body": "# Tenant Isolation\nExternal users only view tickets scoped to their assigned Business Units.",
                     "published": True,
                 },
@@ -507,8 +651,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 {
                     "title": "Internal Incident Escalation Runbook",
                     "slug": "internal-escalation-runbook",
-                    "author": "SRE On-Call",
-                    "tags": "internal, sev1",
+                    "tags": ["internal", "sev1"],
                     "body": "# Draft Runbook\nConfidential internal escalation matrix.",
                     "published": False,
                 },
@@ -517,19 +660,32 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         cls.kb_ids = {}
         for key, payload in kb_articles:
             st, _, res = json_req(
-                f"{cls.url_a}/api/v1/knowledge-base",
+                f"{cls.url_a}/api/v2/knowledge/articles",
                 method="POST",
-                token=cls.tok_admin,
+                extra_headers=cls.iap_admin,
                 payload=payload,
             )
-            assert st in (200, 201) and res.get("success"), f"Create KB '{key}' failed: {st} {res}"
-            cls.kb_ids[key] = res["article"]["id"]
+            assert st == 201 and res.get("id"), f"Create v2 KB '{key}' failed: {st} {res}"
+            cls.kb_ids[key] = res["id"]
+
+        # Create a personal notebook via v2 Knowledge service
+        st, _, nb = json_req(
+            f"{cls.url_a}/api/v2/knowledge/notebooks",
+            method="POST",
+            extra_headers=cls.iap_admin,
+            payload={"title": "Admin Migration Checklist", "note": "Track v2 service cutovers."},
+        )
+        assert st == 201 and nb.get("id"), f"Create v2 notebook failed: {st} {nb}"
+        cls.admin_notebook_id = nb["id"]
 
     @classmethod
     def tearDownClass(cls):
         for cid in reversed(cls.containers):
             subprocess.run(["podman", "stop", "-t", "2", cid], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["podman", "network", "rm", "-f", cls.net_name], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if hasattr(cls, "idp_srv"):
+            cls.idp_srv.shutdown()
+            cls.idp_srv.server_close()
         shutil.rmtree(cls.tmpdir, ignore_errors=True)
 
     def test_01_runtime_config_immutability_and_health_probes(self):
@@ -575,17 +731,42 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         self.assertIn(f'href="{self.client_b_cfg["KNOWLEDGE_BASE_URL"]}"', dom_b)
         self.assertNotIn(self.client_a_cfg["KNOWLEDGE_BASE_URL"], dom_b)
 
-        # Authenticated Admin on Client A: /knowledge-base shows published articles & hides draft
-        kb_payload = json.loads(dump_dom(f"{self.url_a}/knowledge-base", virtual_time_budget_ms=2500, session_cookie=self.tok_admin))
+        # Authenticated Admin on Client A: /knowledge-base (backed by v2 Knowledge) shows published articles & hides draft
+        kb_payload = json.loads(
+            dump_dom(
+                f"{self.url_a}/knowledge-base",
+                virtual_time_budget_ms=2500,
+                session_cookie=self.tok_admin,
+                extra_headers=self.iap_admin,
+            )
+        )
         self.assertEqual(kb_payload["cfg"], self.client_a_cfg)
         self.assertIn("Getting Started with Spearmint SSO", kb_payload["html"])
         self.assertIn("Business Unit Access &amp; Portal Guide", kb_payload["html"])
         self.assertNotIn("Internal Incident Escalation Runbook", kb_payload["html"])
 
-        # Authenticated Admin on Client A: /admin/knowledge-base shows ALL 3 articles (including draft)
-        admin_kb = json.loads(dump_dom(f"{self.url_a}/admin/knowledge-base", virtual_time_budget_ms=2500, session_cookie=self.tok_admin))
+        # Authenticated Admin on Client A: /admin/knowledge-base (backed by v2 Knowledge) shows ALL 3 articles (including draft)
+        admin_kb = json.loads(
+            dump_dom(
+                f"{self.url_a}/admin/knowledge-base",
+                virtual_time_budget_ms=2500,
+                session_cookie=self.tok_admin,
+                extra_headers=self.iap_admin,
+            )
+        )
         self.assertIn("Getting Started with Spearmint SSO", admin_kb["html"])
         self.assertIn("Internal Incident Escalation Runbook", admin_kb["html"])
+
+        # Authenticated Admin on Client A: /documents (backed by v2 Knowledge notebooks) renders seeded notebook
+        admin_docs = json.loads(
+            dump_dom(
+                f"{self.url_a}/documents",
+                virtual_time_budget_ms=2500,
+                session_cookie=self.tok_admin,
+                extra_headers=self.iap_admin,
+            )
+        )
+        self.assertIn("Admin Migration Checklist", admin_docs["html"])
 
         # Authenticated External Portal User Alice (acme-eng): /portal/issues renders only Acme Eng ticket
         alice_portal = json.loads(dump_dom(f"{self.url_a}/portal/issues", virtual_time_budget_ms=2500, session_cookie=self.tokens["alice"]))
@@ -639,25 +820,29 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             st, _, t_res = json_req(f"{self.url_a}/api/v1/ticket/{tid}", token=self.tok_admin)
             self.assertEqual(st, 200, f"Admin failed to read ticket {tid}: {t_res}")
 
-        # Public KB shows only published articles and supports search; hides draft
-        st, _, pub_all = json_req(f"{self.url_a}/api/v1/knowledge-base/public")
+        # Public v2 KB shows only published articles and slug lookup works; hides draft
+        st, _, pub_all = json_req(f"{self.url_a}/api/v2/knowledge/public/articles")
         self.assertEqual(st, 200)
-        pub_slugs = {a["slug"] for a in pub_all.get("articles", [])}
+        pub_slugs = {a["slug"] for a in pub_all.get("items", [])}
         self.assertEqual(pub_slugs, {"getting-started-sso", "business-unit-portal-guide"})
 
-        st, _, pub_q = json_req(f"{self.url_a}/api/v1/knowledge-base/public?q=SSO")
+        st, _, pub_one = json_req(f"{self.url_a}/api/v2/knowledge/public/articles/getting-started-sso")
         self.assertEqual(st, 200)
-        self.assertEqual([a["slug"] for a in pub_q.get("articles", [])], ["getting-started-sso"])
+        self.assertEqual(pub_one["slug"], "getting-started-sso")
 
-        self.assertEqual(json_req(f"{self.url_a}/api/v1/knowledge-base/public/internal-escalation-runbook")[0], 404)
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/knowledge/public/articles/internal-escalation-runbook")[0], 404)
 
-        # Admin KB endpoint exposes all 3 articles (including draft)
-        st, _, adm_kb = json_req(f"{self.url_a}/api/v1/knowledge-base/all", token=self.tok_admin)
+        # Admin v2 KB endpoint exposes all 3 articles (including draft); external users get 403
+        st, _, adm_kb = json_req(f"{self.url_a}/api/v2/knowledge/articles", extra_headers=self.iap_admin)
         self.assertEqual(st, 200)
-        adm_slugs = {a["slug"] for a in adm_kb.get("articles", [])}
+        adm_slugs = {a["slug"] for a in adm_kb.get("items", [])}
         self.assertEqual(
             adm_slugs,
             {"getting-started-sso", "business-unit-portal-guide", "internal-escalation-runbook"},
+        )
+        self.assertEqual(
+            json_req(f"{self.url_a}/api/v2/knowledge/articles", extra_headers=self._iap_headers("alice@acme.com"))[0],
+            403,
         )
 
 

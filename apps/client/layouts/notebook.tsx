@@ -2,19 +2,14 @@ import { PlusIcon as PlusIconMini } from "@heroicons/react/20/solid";
 import { getCookie } from "cookies-next";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
+import { v2Json } from "~lib/v2-api";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Loader from "react-spinners/ClipLoader";
 
-async function fetchNotebooks(token) {
-  const res = await fetch(`/api/v1/notebooks/all`, {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  return res.json();
+async function fetchNotebooks() {
+  const data = await v2Json<{ items: any[] }>(`/api/v2/knowledge/notebooks`);
+  return { notebooks: data.items || [] };
 }
 
 function classNames(...classes) {
@@ -23,11 +18,9 @@ function classNames(...classes) {
 
 export default function NoteBookLayout({ children }) {
   const router = useRouter();
-  const token = getCookie("session");
-
   const { data, isLoading } = useQuery({
     queryKey: ["getUsersNotebooks"],
-    queryFn: () => fetchNotebooks(token),
+    queryFn: () => fetchNotebooks(),
   });
 
   const [notebooks, setNotebooks] = useState<any>();

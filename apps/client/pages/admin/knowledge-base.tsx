@@ -2,6 +2,7 @@ import { getCookie } from "cookies-next";
 import { useMemo, useState } from "react";
 import { useRouter } from "~lib/router";
 import { getKnowledgeBaseUrl } from "~lib/runtime-config";
+import { v2Json } from "~lib/v2-api";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/shadcn/ui/button";
 import { Checkbox } from "@/shadcn/ui/checkbox";
@@ -12,14 +13,14 @@ import { Link2 } from "lucide-react";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 
 async function getArticles() {
-  const res = await fetch(`/api/v1/knowledge-base/all`, {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${getCookie("session")}`,
-    },
-  });
-  return res.json();
+  const data = await v2Json<{ items: any[] }>(`/api/v2/knowledge/articles`);
+  return {
+    articles: (data.items || []).map((a) => ({
+      ...a,
+      content: a.body ?? a.content ?? "",
+      public: Boolean(a.published ?? a.public),
+    })),
+  };
 }
 
 function formatTags(tags: string[] | null | undefined) {
@@ -79,51 +80,55 @@ export default function KnowledgeBaseAdmin({
   }
 
   async function saveArticle() {
-    const payload = {
+    const tagList = tags
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const payload: Record<string, any> = {
       title,
       body,
-      tags,
-      author,
       published,
-      slug,
+      tags: tagList,
     };
+    if (slug.trim()) {
+      payload.slug = slug.trim();
+    }
 
     const isEdit = Boolean(activeId);
-    const res = await fetch(
-      isEdit
-        ? `/api/v1/knowledge-base/${activeId}`
-        : `/api/v1/knowledge-base`,
-      {
-        method: isEdit ? "PUT" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getCookie("session")}`,
-        },
-        body: JSON.stringify(payload),
-      }
-    );
-
-    const data = await res.json();
-    if (data.success) {
+    try {
+      await v2Json(
+        isEdit
+          ? `/api/v2/knowledge/articles/${activeId}`
+          : `/api/v2/knowledge/articles`,
+        {
+          method: isEdit ? "PATCH" : "POST",
+          body: JSON.stringify(payload),
+        }
+      );
       await refetch();
       setMode("list");
       resetForm();
-    } else {
-      alert(data.message || "Unable to save article");
+    } catch (err: any) {
+      toast({
+        title: "Unable to save article",
+        description: err?.message || "Failed to save article",
+        variant: "destructive",
+      });
     }
   }
 
   async function deleteArticle(id: string) {
-    const res = await fetch(`/api/v1/knowledge-base/${id}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${getCookie("session")}` },
-    });
-
-    const data = await res.json();
-    if (data.success) {
+    try {
+      await v2Json(`/api/v2/knowledge/articles/${id}`, {
+        method: "DELETE",
+      });
       await refetch();
-    } else {
-      alert(data.message || "Unable to delete article");
+    } catch (err: any) {
+      toast({
+        title: "Unable to delete article",
+        description: err?.message || "Failed to delete article",
+        variant: "destructive",
+      });
     }
   }
 
