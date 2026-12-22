@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: OpenAPI v2 contracts & generated types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --filter @spearmint/contracts... --frozen-lockfile --ignore-scripts
+
+      - name: Validate OpenAPI 3.1.0 contracts
+        run: pnpm --filter @spearmint/contracts validate
+
+      - name: Verify generated TypeScript types are up to date
+        run: pnpm --filter @spearmint/contracts check:types
+
+  client:
+    name: Client lint, typecheck, unit tests, and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --filter client... --frozen-lockfile --ignore-scripts
+
+      - name: ESLint guardrails
+        run: pnpm --filter client lint
+
+      - name: TypeScript typecheck
+        run: pnpm --filter client typecheck
+
+      - name: Vitest unit & component tests
+        run: pnpm --filter client test
+
+      - name: Vite production build
+        run: pnpm --filter client build
+
+  client-containers:
+    name: Verify client & Playwright container builds
+    runs-on: ubuntu-latest
+    needs: [contracts, client]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build spearmint-client image
+        run: docker build -f apps/client/Dockerfile -t spearmint-client:ci .
+
+      - name: Build spearmint-playwright runner image
+        run: docker build -f apps/client/e2e/Dockerfile -t spearmint-playwright:ci apps/client/e2e
