@@ -2,7 +2,7 @@
 """End-to-end integration test suite for Spearmint Identity (/api/v2/identity).
 
 Spins up Postgres + an in-process mock IAP JWKS & Authentik OIDC IdP (discovery,
-JWKS, and PKCE token endpoint) + localhost/spearmint-identity:0.1.0, and tests
+JWKS, and PKCE token endpoint) + localhost/spearmint-identity:0.1.2, and tests
 every route and security invariant in packages/contracts/v2/domains/identity.yaml.
 """
 
@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.1")
+IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.2")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 OIDC_CLIENT_ID = "spearmint-portal"
@@ -337,6 +337,7 @@ class IdentityServiceE2ETests(unittest.TestCase):
                 "-e", f"OIDC_AUTHORIZATION_URL={idp_base}/oidc/authorize",
                 "-e", "OIDC_BUTTON_LABEL=Sign in with Authentik",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                 "-e", "SESSION_SIGNING_KEY_FILE=/etc/spearmint/session.pem",
                 IMAGE,
             ],

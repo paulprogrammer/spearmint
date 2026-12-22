@@ -1,18 +1,18 @@
 # Multi-stage llmlang build -> FROM scratch distroless runtime for Spearmint Tickets (/api/v2/tickets)
 #
-# Prerequisite: build the cacheable localhost/llmlang-builder:0.7.0 intermediate once:
+# Prerequisite: build the cacheable localhost/llmlang-builder:1.1.1 intermediate once:
 #   podman build --platform linux/amd64 \
 #     -f services/Dockerfile.llmlang-builder \
-#     --build-arg LLMLANG_VERSION=v0.7.0 \
-#     -t localhost/llmlang-builder:0.7.0 .
+#     --build-arg LLMLANG_VERSION=v1.1.1 \
+#     -t localhost/llmlang-builder:1.1.1 .
 #
 # Fast inner-loop service build (~13 MB scratch image, 7 shared libs, portable x86-64-v2):
 #   podman build --platform linux/amd64 \
 #     -f services/tickets/Dockerfile \
-#     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:0.7.0 \
-#     -t localhost/spearmint-tickets:0.1.1 .
+#     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1 \
+#     -t localhost/spearmint-tickets:0.1.2 .
 
-ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:0.7.0
+ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1
 
 FROM ${LLMLANG_BUILDER_IMAGE} AS build
 WORKDIR /src

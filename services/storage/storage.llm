@@ -1,7 +1,7 @@
 // Spearmint Storage Domain Service (/api/v2/storage)
 // Contract: packages/contracts/v2/domains/storage.yaml
 //
-// Uses llmlang v0.7.0 features:
+// Uses llmlang v1.1.1 features:
 //   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff"), typed ctx_{str,int}, set_guard_deny
 //   - Mandatory static types + reply_bytes for binary downloads
 //   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)

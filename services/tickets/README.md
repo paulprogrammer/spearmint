@@ -1,6 +1,6 @@
 # Spearmint Tickets Service (`/api/v2/tickets`)
 
-Ticket lifecycle, Business Unit transfer, comments, time tracking, and strictly segregated staff vs portal DTOs implemented in `llmlang` (v0.6.3+), conforming to [tickets.yaml](../../packages/contracts/v2/domains/tickets.yaml).
+Ticket lifecycle, Business Unit transfer, comments, time tracking, and strictly segregated staff vs portal DTOs implemented in `llmlang` (v1.1.1+), conforming to [tickets.yaml](../../packages/contracts/v2/domains/tickets.yaml).
 
 ## Implemented Surface (19 Routes)
 
@@ -25,7 +25,7 @@ Ticket lifecycle, Business Unit transfer, comments, time tracking, and strictly 
 ## Container Build & E2E Tests
 
 ```bash
-podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:0.6.3 .
-podman build --platform linux/amd64 -f services/tickets/Dockerfile -t localhost/spearmint-tickets:0.1.0 .
+podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
+podman build --platform linux/amd64 -f services/tickets/Dockerfile -t localhost/spearmint-tickets:0.1.2 .
 python3 services/tickets/test_e2e.py
 ```

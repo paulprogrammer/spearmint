@@ -1,6 +1,6 @@
 # Spearmint Identity Service (`/api/v2/identity`)
 
-Authentication, session issuance, user profile, user directory, and RBAC role microservice implemented in `llmlang` (v0.6.3+), conforming to [identity.yaml](../../packages/contracts/v2/domains/identity.yaml).
+Authentication, session issuance, user profile, user directory, and RBAC role microservice implemented in `llmlang` (v1.1.1+), conforming to [identity.yaml](../../packages/contracts/v2/domains/identity.yaml).
 
 ## Implemented Surface (18 Routes)
 
@@ -51,7 +51,7 @@ Authentication, session issuance, user profile, user directory, and RBAC role mi
 ## Container Build & E2E Tests
 
 ```bash
-podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:0.6.3 .
-podman build --platform linux/amd64 -f services/identity/Dockerfile -t localhost/spearmint-identity:0.1.0 .
+podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
+podman build --platform linux/amd64 -f services/identity/Dockerfile -t localhost/spearmint-identity:0.1.2 .
 python3 services/identity/test_e2e.py
 ```

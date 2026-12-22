@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end integration test suite for Spearmint Tickets (/api/v2/tickets).
 
-Spins up Postgres + an in-process IAP JWKS mock + localhost/spearmint-tickets:0.1.0,
+Spins up Postgres + an in-process IAP JWKS mock + localhost/spearmint-tickets:0.1.2,
 and tests all 19 routes in packages/contracts/v2/domains/tickets.yaml including:
   - Staff CRUD, metrics, by-message threading, BU transfer, public/internal comments, time entries
   - Strictly segregated PortalTicket DTO (internal comments never leaked)
@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.1")
+IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.2")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "tickets-iap-ec-1"
@@ -297,6 +297,7 @@ class TicketsServiceE2ETests(unittest.TestCase):
                 "-e", f"IAP_AUDIENCE={IAP_AUD}",
                 "-e", f"JOSE_IAP_JWKS_URL=http://127.0.0.1:{cls.jwks_port}/jwks.json",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                 IMAGE,
             ],
             text=True,

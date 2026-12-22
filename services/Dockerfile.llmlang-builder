@@ -1,15 +1,15 @@
 # Cacheable builder image for compiling and linking llmlang /api/v2 services.
-# Uses the prebuilt llmlang v0.6.2+ GitHub release tarball (compiler + prebuilt
+# Uses the prebuilt llmlang v1.1.1 GitHub release tarball (compiler + prebuilt
 # libllm_rt.a / libllm_components.a / lib/*.llmi — zero Rust/Cargo required).
 #
 # Build once from this repository root (no local llmlang checkout required):
 #   podman build --platform linux/amd64 \
 #     -f services/Dockerfile.llmlang-builder \
-#     --build-arg LLMLANG_VERSION=v0.7.0 \
-#     -t localhost/llmlang-builder:0.7.0 .
+#     --build-arg LLMLANG_VERSION=v1.1.1 \
+#     -t localhost/llmlang-builder:1.1.1 .
 
 FROM registry.fedoraproject.org/fedora:44 AS base
-ARG LLMLANG_VERSION=v0.7.0
+ARG LLMLANG_VERSION=v1.1.1
 ARG LLMLANG_REPO=paulprogrammer/llmlang
 ARG TARGETARCH=amd64
 
@@ -20,7 +20,6 @@ RUN dnf install -y --setopt=install_weak_deps=False \
       clang \
       libstdc++ \
       openssl-devel \
-      mbedtls-devel \
       sqlite-devel \
       pkgconf-pkg-config \
       zlib-ng-compat \

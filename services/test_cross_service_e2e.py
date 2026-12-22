@@ -3,9 +3,9 @@
 
 Spins up all three llmlang microservices against one shared Postgres database,
 fake-gcs-server, and an in-process IAP + Authentik OIDC mock IdP:
-  - localhost/spearmint-identity:0.1.0  (/api/v2/identity)
-  - localhost/spearmint-tenancy:0.1.4   (/api/v2/tenancy)
-  - localhost/spearmint-storage:0.1.1   (/api/v2/storage)
+  - localhost/spearmint-identity:0.1.2  (/api/v2/identity)
+  - localhost/spearmint-tenancy:0.1.6   (/api/v2/tenancy)
+  - localhost/spearmint-storage:0.1.3   (/api/v2/storage)
 
 Enforces and verifies:
   1. Valid identity enforcement (missing, tampered, expired, wrong-audience, unprovisioned tokens)
@@ -29,11 +29,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.1")
-TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.5")
-STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.2")
-KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.0")
-INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.0")
+IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.2")
+TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
+STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
+KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.1")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 GCS_IMAGE = os.environ.get("GCS_IMAGE", "docker.io/fsouza/fake-gcs-server:latest")
 
@@ -446,6 +446,7 @@ class CrossServiceIdentityScopingTests(unittest.TestCase):
             "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
             "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
             "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+            "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
         ]
 
         # 3. Identity service

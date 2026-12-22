@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Positive & negative integration test suite for Spearmint Knowledge (/api/v2/knowledge).
 
-Spins up Postgres + IAP JWKS mock + localhost/spearmint-knowledge:0.1.0 and tests
+Spins up Postgres + IAP JWKS mock + localhost/spearmint-knowledge:0.1.1 and tests
 all 13 routes in packages/contracts/v2/domains/knowledge.yaml:
   - Positive: public KB reads, staff draft authoring, publish/unpublish, admin delete,
     per-user staff notebook creation and listing.
@@ -24,7 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.0")
+IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "kb-iap-ec-1"
@@ -212,6 +212,7 @@ class KnowledgeServiceE2ETests(unittest.TestCase):
                 "-e", f"IAP_AUDIENCE={IAP_AUD}",
                 "-e", f"JOSE_IAP_JWKS_URL=http://127.0.0.1:{cls.jwks_port}/jwks.json",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                 IMAGE,
             ],
             text=True,

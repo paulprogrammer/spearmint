@@ -27,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.2")
+IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 GCS_IMAGE = os.environ.get("GCS_IMAGE", "docker.io/fsouza/fake-gcs-server:latest")
 BUCKET = "spearmint-attachments"
@@ -476,6 +476,7 @@ class FileBackendStorageTests(StorageContractMixin, unittest.TestCase):
                 "-e", f"IAP_AUDIENCE={IAP_AUD}",
                 "-e", f"JOSE_IAP_JWKS_URL=http://127.0.0.1:{SharedInfra.mock_port}/jwks.json",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                 IMAGE,
             ],
             text=True,
@@ -542,6 +543,7 @@ class GcsBackendStorageTests(StorageContractMixin, unittest.TestCase):
                 "-e", f"IAP_AUDIENCE={IAP_AUD}",
                 "-e", f"JOSE_IAP_JWKS_URL=http://127.0.0.1:{SharedInfra.mock_port}/jwks.json",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                 IMAGE,
             ],
             text=True,

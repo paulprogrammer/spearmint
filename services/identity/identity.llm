@@ -1,7 +1,7 @@
 // Spearmint Identity Domain Service (/api/v2/identity)
 // Contract: packages/contracts/v2/domains/identity.yaml
 //
-// Uses llmlang v0.7.0 features:
+// Uses llmlang v1.1.1 features:
 //   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff|admin"), typed ctx_{str,int}, set_guard_deny
 //   - Mandatory static types across shapes, params (handle), and return types
 //   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Positive & negative integration test suite for Spearmint Integrations (/api/v2/integrations).
 
-Spins up Postgres + IAP JWKS mock + localhost/spearmint-integrations:0.1.0 and tests
+Spins up Postgres + IAP JWKS mock + localhost/spearmint-integrations:0.1.1 and tests
 all 13 routes in packages/contracts/v2/domains/integrations.yaml:
   - Positive: admin email-source CRUD + 202 poll, admin webhook CRUD, portal notifications
     listing (with unreadCount) and mark-read.
@@ -23,7 +23,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.0")
+IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.1")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "int-iap-ec-1"
@@ -228,6 +228,7 @@ class IntegrationsServiceE2ETests(unittest.TestCase):
                 "-e", f"IAP_AUDIENCE={IAP_AUD}",
                 "-e", f"JOSE_IAP_JWKS_URL=http://127.0.0.1:{cls.jwks_port}/jwks.json",
                 "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                 IMAGE,
             ],
             text=True,
