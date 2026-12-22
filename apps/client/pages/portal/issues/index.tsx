@@ -1,7 +1,5 @@
 import useTranslation from "~lib/i18n";
 import Loader from "react-spinners/ClipLoader";
-
-import { getCookie } from "cookies-next";
 import moment from "moment";
 import Link from "~lib/router";
 import { useState } from "react";

@@ -1,4 +1,3 @@
-import { getCookie } from "cookies-next";
 import { useMemo, useState } from "react";
 import { useRouter } from "~lib/router";
 import { getKnowledgeBaseUrl } from "~lib/runtime-config";

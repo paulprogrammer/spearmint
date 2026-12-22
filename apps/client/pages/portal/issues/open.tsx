@@ -1,8 +1,6 @@
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import Loader from "react-spinners/ClipLoader";
-
-import { getCookie } from "cookies-next";
 import moment from "moment";
 import Link from "~lib/router";
 import { useQuery } from "@tanstack/react-query";

@@ -1,8 +1,8 @@
+import { authFetch } from "~lib/auth";
 import { toast } from "@/shadcn/hooks/use-toast";
 import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { Button } from "@/shadcn/ui/button";
-import { getSessionToken } from "~lib/v2-api";
 import { useRouter } from "~lib/router";
 import { Fragment, useState } from "react";
 
@@ -14,13 +14,11 @@ export default function UpdateUserModal({ user }) {
   const router = useRouter();
 
   async function updateUser() {
-    const token = getSessionToken();
-    const resp = await fetch(`/api/v2/identity/users/${encodeURIComponent(user.id)}`, {
+    const resp = await authFetch(`/api/v2/identity/users/${encodeURIComponent(user.id)}`, {
       method: "PATCH",
       credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
         isAdmin: Boolean(admin),

@@ -1,4 +1,4 @@
-import { getSessionToken } from "~lib/v2-api";
+import { authFetch } from "~lib/auth";
 import Link from "~lib/router";
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -27,12 +27,9 @@ import {
   TableRow,
 } from "@/shadcn/ui/table";
 
-const fetchUsers = async (token) => {
-  const res = await fetch(`/api/v2/identity/users`, {
+const fetchUsers = async () => {
+  const res = await authFetch(`/api/v2/identity/users`, {
     credentials: "include",
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
   });
   const data = await res.json();
   return { users: data.items || [] };
@@ -197,10 +194,9 @@ function UsersTable({ columns, data }) {
 }
 
 export default function UserAuthPanel() {
-  const token = getSessionToken();
   const { data, isLoading, isError, isSuccess, refetch } = useQuery({
     queryKey: ["fetchAuthUsers"],
-    queryFn: () => fetchUsers(token),
+    queryFn: fetchUsers,
   });
 
   async function deleteUser(_id) {

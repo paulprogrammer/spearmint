@@ -1,4 +1,4 @@
-import { getSessionToken } from "~lib/v2-api";
+import { authFetch } from "~lib/auth";
 import moment from "moment";
 import { useRouter } from "~lib/router";
 import React, { useMemo } from "react";
@@ -29,12 +29,8 @@ import {
 } from "@/shadcn/ui/table";
 
 const fetchALLTIckets = async () => {
-  const token = getSessionToken();
-  const res = await fetch(`/api/v2/tickets`, {
+  const res = await authFetch(`/api/v2/tickets`, {
     credentials: "include",
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
   });
   const data = await res.json();
   return { tickets: data.items || [] };

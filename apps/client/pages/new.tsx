@@ -1,8 +1,8 @@
+import { authFetch } from "~lib/auth";
 import { useState, useEffect } from "react";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { useUser } from "../store/session";
-import { getSessionToken } from "~lib/v2-api";
 import { toast } from "@/shadcn/hooks/use-toast";
 import {
   Select,
@@ -28,7 +28,6 @@ const type = [
 export default function CreateTicket() {
   const { t } = useTranslation("peppermint");
   const router = useRouter();
-  const token = getSessionToken();
   const { user } = useUser();
 
   const [name, setName] = useState("");
@@ -45,12 +44,9 @@ export default function CreateTicket() {
   );
 
   const fetchClients = async () => {
-    await fetch(`/api/v2/tenancy/clients`, {
+    await authFetch(`/api/v2/tenancy/clients`, {
       method: "GET",
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     })
       .then((res) => res.json())
       .then((res) => {
@@ -62,12 +58,9 @@ export default function CreateTicket() {
 
   async function fetchUsers() {
     try {
-      await fetch(`/api/v2/identity/users`, {
+      await authFetch(`/api/v2/identity/users`, {
         method: "GET",
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       })
         .then((res) => res.json())
         .then((res) => {
@@ -108,12 +101,11 @@ export default function CreateTicket() {
       (priority || "normal").toLowerCase() === "medium"
         ? "normal"
         : (priority || "normal").toLowerCase();
-    await fetch(`/api/v2/tickets`, {
+    await authFetch(`/api/v2/tickets`, {
       method: "POST",
       credentials: "include",
       headers: {
         "content-type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
         requesterName: trimmedName,

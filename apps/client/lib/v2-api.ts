@@ -1,44 +1,12 @@
-const TOKEN_STORAGE_KEY = "spearmint_session_token";
+import {
+  authFetch,
+  clearSessionToken,
+  getSessionToken,
+  setSessionToken,
+} from "./auth";
 
-export function getSessionToken(): string | null {
-  if (typeof window !== "undefined") {
-    try {
-      const stored = window.localStorage.getItem(TOKEN_STORAGE_KEY);
-      if (stored) return stored;
-    } catch {
-      // ignore storage errors
-    }
-  }
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(/(?:^|;\s*)session=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-export function setSessionToken(token: string, maxAgeSeconds = 86400): void {
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } catch {
-      // ignore storage errors
-    }
-  }
-  if (typeof document !== "undefined") {
-    document.cookie = `session=${encodeURIComponent(token)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax`;
-  }
-}
-
-export function clearSessionToken(): void {
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
-  }
-  if (typeof document !== "undefined") {
-    document.cookie = "session=; path=/; max-age=0; SameSite=Lax";
-  }
-}
+// Session handling lives in ./auth. Re-exported for existing imports.
+export { clearSessionToken, getSessionToken, setSessionToken };
 
 export async function logoutSession(): Promise<void> {
   try {
@@ -75,27 +43,11 @@ export class ApiError extends Error {
   }
 }
 
-export function v2AuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  const headers: Record<string, string> = { ...extra };
-  const token = getSessionToken();
-  if (token && !headers.Authorization) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
-}
-
 export async function v2Fetch(
   path: string,
   init: RequestInit = {}
 ): Promise<Response> {
-  const headers = v2AuthHeaders(
-    (init.headers as Record<string, string>) || {}
-  );
-  const res = await fetch(path, {
-    ...init,
-    credentials: "include",
-    headers,
-  });
+  const res = await authFetch(path, init);
   if (!res.ok) {
     let problem: ProblemDetails | undefined;
     let message = `Request failed (${res.status})`;

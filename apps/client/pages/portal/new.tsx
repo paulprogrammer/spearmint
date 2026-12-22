@@ -1,3 +1,4 @@
+import { authFetch } from "~lib/auth";
 // Check if the ID matches the id of the company
 // If true then show ticket creation htmlForm else show access denied htmlForm
 // API post request to creating a ticket with relevant client info
@@ -9,7 +10,6 @@ import { CheckCircleIcon } from "@heroicons/react/20/solid";
 import { useRouter } from "~lib/router";
 import { useRef, useState } from "react";
 import { useUser } from "../../store/session";
-import { getSessionToken } from "~lib/v2-api";
 import { toast } from "@/shadcn/hooks/use-toast";
 import {
   Select,
@@ -63,7 +63,6 @@ export default function ClientTicketNew() {
    const [isUploading, setIsUploading] = useState(false);
    const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-   const token = getSessionToken();
 
    const onAddFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
      if (!e.target.files) return;
@@ -100,21 +99,17 @@ export default function ClientTicketNew() {
 
    async function uploadAttachments(ticketId: string) {
      if (!files.length) return;
-     if (!token) return;
 
      setIsUploading(true);
      try {
        for (const file of files) {
          const formData = new FormData();
          formData.append("file", file);
-         const res = await fetch(
+         const res = await authFetch(
            `/api/v2/storage/tickets/${ticketId}/files`,
            {
              method: "POST",
              body: formData,
-             headers: {
-               Authorization: `Bearer ${token}`,
-             },
            }
          );
          if (!res.ok) continue;
@@ -143,16 +138,11 @@ export default function ClientTicketNew() {
       (priority || "normal").toLowerCase() === "medium"
         ? "normal"
         : (priority || "normal").toLowerCase();
-    await fetch(`/api/v2/tickets/portal`, {
+    await authFetch(`/api/v2/tickets/portal`, {
       method: "POST",
       credentials: "include",
       headers: {
         "content-type": "application/json",
-        ...(token
-          ? {
-              Authorization: `Bearer ${token}`,
-            }
-          : {}),
       },
       body: JSON.stringify({
         title: subject,

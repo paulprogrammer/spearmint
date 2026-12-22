@@ -8,7 +8,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shadcn/ui/select";
-import { getCookie } from "cookies-next";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { v2Json } from "~lib/v2-api";

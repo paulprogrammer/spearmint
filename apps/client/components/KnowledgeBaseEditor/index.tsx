@@ -1,3 +1,4 @@
+import { authFetch } from "~lib/auth";
 import { toast } from "@/shadcn/hooks/use-toast";
 import {
   DropdownMenu,
@@ -11,7 +12,6 @@ import { Label } from "@/shadcn/ui/label";
 import { Textarea } from "@/shadcn/ui/textarea";
 import { MarkdownEditor } from "../MarkdownEditor";
 import MarkdownRenderer from "../MarkdownRenderer";
-import { getSessionToken } from "~lib/v2-api";
 import { Ellipsis, Link2 } from "lucide-react";
 import moment from "moment";
 import { useRouter } from "~lib/router";
@@ -34,7 +34,6 @@ function slugify(value: string) {
 
 export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { kbBaseUrl?: string }) {
   const router = useRouter();
-  const token = getSessionToken();
   const { user } = useUser();
 
   const [loading, setLoading] = useState(true);
@@ -58,12 +57,9 @@ export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { k
   async function fetchArticle() {
     setLoading(true);
 
-    const res = await fetch(`/api/v2/knowledge/articles`, {
+    const res = await authFetch(`/api/v2/knowledge/articles`, {
       method: "GET",
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     }).then((r) => r.json());
 
     const article = (res.items || []).find((a: any) => a.id === router.query.id);
@@ -97,12 +93,11 @@ export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { k
       body: debouncedBody,
     };
 
-    const resp = await fetch(`/api/v2/knowledge/articles/${encodeURIComponent(String(router.query.id))}`, {
+    const resp = await authFetch(`/api/v2/knowledge/articles/${encodeURIComponent(String(router.query.id))}`, {
       method: "PATCH",
       credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(payload),
     });
@@ -122,12 +117,9 @@ export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { k
 
   async function deleteArticle() {
     if (window.confirm("Do you really want to delete this article?")) {
-      const resp = await fetch(`/api/v2/knowledge/articles/${encodeURIComponent(String(router.query.id))}`, {
+      const resp = await authFetch(`/api/v2/knowledge/articles/${encodeURIComponent(String(router.query.id))}`, {
         method: "DELETE",
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       });
       if (resp.ok) {
         router.push("/knowledge-base");

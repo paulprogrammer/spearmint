@@ -1,3 +1,4 @@
+import { authFetch } from "~lib/auth";
 import { Button } from "@radix-ui/themes";
 import {
     AlertCircle,
@@ -28,7 +29,6 @@ import {
     CommandList,
     CommandSeparator
 } from "@/shadcn/ui/command";
-import { getSessionToken } from "~lib/v2-api";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../../store/session";
@@ -40,7 +40,6 @@ export function CommandMenu() {
   const [search, setSearch] = useState("");
   const router = useRouter();
   const { user } = useUser();
-  const token = getSessionToken() as string;
 
   // Add route change handler
   useEffect(() => {
@@ -57,11 +56,8 @@ export function CommandMenu() {
   const { data: ticketsData, refetch } = useQuery({
     queryKey: ["tickets"],
     queryFn: async () => {
-      const response = await fetch("/api/v2/tickets", {
+      const response = await authFetch("/api/v2/tickets", {
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       });
       const data = await response.json();
       return data.items || [];
@@ -72,11 +68,8 @@ export function CommandMenu() {
   const { data: usersData } = useQuery({
     queryKey: ["users"],
     queryFn: async () => {
-      const response = await fetch("/api/v2/identity/users", {
+      const response = await authFetch("/api/v2/identity/users", {
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       });
       const data = await response.json();
       return data.items || [];
@@ -89,7 +82,7 @@ export function CommandMenu() {
     updateTicketAssignee,
     updateTicketPriority,
     deleteTicket,
-  } = useTicketActions(token, refetch);
+  } = useTicketActions(refetch);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {

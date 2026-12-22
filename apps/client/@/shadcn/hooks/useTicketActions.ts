@@ -1,14 +1,14 @@
+import { authFetch } from "~lib/auth";
 import { Ticket } from '@/shadcn/types/tickets';
 import { toast } from "../hooks/use-toast";
 
-export function useTicketActions(token: string, refetch: () => void) {
+export function useTicketActions(refetch: () => void) {
   const updateTicketStatus = async (ticket: Ticket) => {
     try {
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ isComplete: !ticket.isComplete }),
@@ -35,12 +35,11 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const updateTicketAssignee = async (ticketId: string, userId?: string) => {
     try {
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           assignedToId: userId || null,
@@ -70,12 +69,11 @@ export function useTicketActions(token: string, refetch: () => void) {
       const v2Priority = priority.toLowerCase() === "medium" ? "normal" : priority.toLowerCase();
       const displayPriority = priority.toLowerCase() === "medium" ? "Medium" : v2Priority;
 
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           priority: v2Priority,
@@ -102,12 +100,11 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const updateTicketWorkflowStatus = async (ticket: Ticket, status: string) => {
     try {
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           isComplete: status === "closed" || status === "resolved",
@@ -134,12 +131,9 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const deleteTicket = async (ticketId: string) => {
     try {
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
         method: "DELETE",
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       });
 
       if (!response.ok) throw new Error("Failed to delete ticket");

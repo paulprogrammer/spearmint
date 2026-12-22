@@ -22,11 +22,10 @@ import {
 } from "@/shadcn/ui/select";
 
 import { useUser } from "../store/session";
-import { v2Json , getSessionToken } from "~lib/v2-api";
+import { v2Json } from "~lib/v2-api";
 
 export default function UserProfile() {
   const { user } = useUser();
-  const token = getSessionToken();
 
   const { t } = useTranslation("peppermint");
 
@@ -38,9 +37,7 @@ export default function UserProfile() {
 
   function changeLanguage(locale) {
     setLanguage(locale);
-    router.push(router.pathname, router.asPath, {
-      locale,
-    });
+    router.push(router.asPath);
   }
 
   async function updateProfile() {

@@ -1,23 +1,19 @@
+import { authFetch } from "~lib/auth";
 import { toast } from "@/shadcn/hooks/use-toast";
 import { hasAccess } from "@/shadcn/lib/hasAccess";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
-import { getSessionToken } from "~lib/v2-api";
 import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 
 export default function Roles() {
   const [roles, setRoles] = useState([]);
-  const [isAllRolesActive, setIsAllRolesActive] = useState();
+  const [isAllRolesActive, setIsAllRolesActive] = useState(false);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
 
   const fetchRoles = async () => {
-    const token = getSessionToken();
-    const response = await fetch("/api/v2/identity/roles", {
+    const response = await authFetch("/api/v2/identity/roles", {
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     });
     hasAccess(response);
 
@@ -36,25 +32,19 @@ export default function Roles() {
   const handleDeleteRole = async (roleId) => {
     if (!confirm("Are you sure you want to delete this role?")) return;
 
-    const token = getSessionToken();
-    await fetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
+    await authFetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
       method: "DELETE",
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     });
 
     fetchRoles();
   };
 
   const handleToggleRole = async (roleId: string, isActive: boolean) => {
-    const token = getSessionToken();
-    await fetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
+    await authFetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
       method: "PATCH",
       credentials: "include",
       headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ isActive: !isActive }),

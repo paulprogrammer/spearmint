@@ -1,13 +1,12 @@
+import { authFetch } from "~lib/auth";
 import { Textarea } from "@/shadcn/ui/textarea";
 import { useEffect, useState } from "react";
-import { getSessionToken } from "~lib/v2-api";
 import { useRouter } from "~lib/router";
 import { toast } from "@/shadcn/hooks/use-toast";
 import { useDebounce } from "use-debounce";
 
 export default function NotebookEditor() {
   const router = useRouter();
-  const token = getSessionToken();
 
   const [title, setTitle] = useState<string>("");
   const [content, setContent] = useState<string>("");
@@ -20,12 +19,9 @@ export default function NotebookEditor() {
     async function fetchNotebook() {
       if (!router.query.id) return;
       setLoading(true);
-      const res = await fetch(`/api/v2/knowledge/notebooks`, {
+      const res = await authFetch(`/api/v2/knowledge/notebooks`, {
         method: "GET",
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       }).then((r) => r.json());
 
       const found = (res?.items || []).find((n: any) => n.id === router.query.id);
@@ -36,18 +32,17 @@ export default function NotebookEditor() {
       setLoading(false);
     }
     fetchNotebook();
-  }, [router.query.id, token]);
+  }, [router.query.id]);
 
   useEffect(() => {
     async function save() {
       if (!router.query.id) return;
       setSaving(true);
-      const resp = await fetch(`/api/v2/knowledge/notebooks`, {
+      const resp = await authFetch(`/api/v2/knowledge/notebooks`, {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           title: debouncedTitle || "Untitled",
@@ -68,7 +63,7 @@ export default function NotebookEditor() {
     if (!loading && (debouncedContent !== undefined || debouncedTitle !== undefined)) {
       save();
     }
-  }, [debouncedContent, debouncedTitle, loading, router.query.id, token]);
+  }, [debouncedContent, debouncedTitle, loading, router.query.id]);
 
   if (loading) {
     return <span>Loading content...</span>;
