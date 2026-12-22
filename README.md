@@ -17,13 +17,14 @@ Spearmint is a multi-tenant ticket management system, knowledge base, and suppor
 
 | Version | Milestone | Key Outcomes |
 | :--- | :--- | :--- |
-| **0.2.0 – 0.2.5** | Dual-Path SSO & Distroless Split | Added Google Cloud IAP staff SSO and Authentik OIDC federation with local password login disabled. Split into non-root runtime containers and a dedicated `prisma-migrate` initContainer. |
-| **0.3.0 – 0.3.1** | Business Unit Multi-Tenancy & Health Probes | Implemented `Client (1) <- (*) BusinessUnit (*) <-> (*) User` fail-closed tenancy with Authentik `bu:<slug>` reconciliation and tripartite `/livez`, `/readyz`, `/healthz` (`/shallow`, `/deep`) probes. |
-| **0.4.0 – 0.4.4** | Vite 6 Migration & Immutable Runtime Config | Replaced Next.js with Vite 6 + React Router v7 (~3s builds, `nginx:alpine-slim` image). Served environment config via `/runtime-config.js` at container startup instead of baking URLs at build time. |
-| **0.5.0 – 0.5.7** | Contract-First `/api/v2` Microservices | Decomposed the backend into 7 bounded-domain `llmlang` services (`identity`, `tenancy`, `tickets`, `storage`, `knowledge`, `integrations`, `admin`) backed by strict OpenAPI 3.1.0 contracts in `packages/contracts`. |
+| **0.6.3** | Zero-Pod CDN Frontend & Direct Cookie Auth | Added native HttpOnly `session` cookie authentication directly in `services/common/spearmint_common.llm` across all 7 `/api/v2` services (enabling zero-pod `GFE -> Cloud CDN -> GCS bucket` static hosting); added 13-cell direct cookie auth E2E verification (640 total truth-table cells) and declarative CDN deployment guide (`deploy/cdn/README.md`). |
 | **0.6.2** | Estate-Wide Context, Policy Hardening & 627-Cell Truth-Table E2E | Added `viewContext` and tenant/BU scoping headers across `tickets` (`0.1.7`) and `knowledge` (`0.1.6`); closed requester-email BU-transfer bypass and enforced `CustomDomain.surface` on public routes; standardized canonical `400`/`404`/`405` HTTP responses; added 627-cell cartesian positive + negative API E2E suite (`services/test_visibility_and_estate_e2e.py`). |
 | **0.6.1** | Shared v2 Service Common Module & pnpm 12 | Extracted shared `auth_user`, `require_role`, `ProblemDetails`, and health probes into `services/common/spearmint_common.llm` across all 7 microservices (-775 net lines); aligned cross-service E2E with Prisma migrations; upgraded `pnpm` to `12.30.1`. |
 | **0.6.0** | Frontend Hardening, HttpOnly BFF & Portable E2E | Moved browser auth to HttpOnly `session` cookies translated to upstream Bearer headers by Nginx; consolidated `localStorage` into `usePersistedState` + `FeatureFlagsProvider`; broke down `TicketDetails`; purged 17 dead files, Turborepo/Next.js leftovers, and unused deps; added ESLint guardrails, OpenAPI TS codegen, Vitest + Testing Library, containerized Playwright E2E, and GitHub Actions CI. |
+| **0.5.0 – 0.5.7** | Contract-First `/api/v2` Microservices | Decomposed the backend into 7 bounded-domain `llmlang` services (`identity`, `tenancy`, `tickets`, `storage`, `knowledge`, `integrations`, `admin`) backed by strict OpenAPI 3.1.0 contracts in `packages/contracts`. |
+| **0.4.0 – 0.4.4** | Vite 6 Migration & Immutable Runtime Config | Replaced Next.js with Vite 6 + React Router v7 (~3s builds, `nginx:alpine-slim` image). Served environment config via `/runtime-config.js` at container startup instead of baking URLs at build time. |
+| **0.3.0 – 0.3.1** | Business Unit Multi-Tenancy & Health Probes | Implemented `Client (1) <- (*) BusinessUnit (*) <-> (*) User` fail-closed tenancy with Authentik `bu:<slug>` reconciliation and tripartite `/livez`, `/readyz`, `/healthz` (`/shallow`, `/deep`) probes. |
+| **0.2.0 – 0.2.5** | Dual-Path SSO & Distroless Split | Added Google Cloud IAP staff SSO and Authentik OIDC federation with local password login disabled. Split into non-root runtime containers and a dedicated `prisma-migrate` initContainer. |
 
 ---
 
@@ -90,7 +91,7 @@ pnpm --filter client build
 
 ```bash
 # Build immutable client image
-podman build -f apps/client/Dockerfile -t localhost/spearmint-client:0.6.2 .
+podman build -f apps/client/Dockerfile -t localhost/spearmint-client:0.6.3 .
 
 # Build portable Playwright E2E runner image
 podman build -f apps/client/e2e/Dockerfile -t localhost/spearmint-playwright:0.1.0 apps/client/e2e

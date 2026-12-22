@@ -44,7 +44,7 @@ Playwright runs inside a portable container (`mcr.microsoft.com/playwright:v1.52
 
 ```bash
 # Build images (from repo root)
-podman build -f apps/client/Dockerfile -t localhost/spearmint-client:0.6.2 .
+podman build -f apps/client/Dockerfile -t localhost/spearmint-client:0.6.3 .
 podman build -f apps/client/e2e/Dockerfile -t localhost/spearmint-playwright:0.1.0 apps/client/e2e
 
 # Spin up Postgres + 7 v2 services + mock OIDC IdP + client and run all Playwright specs
