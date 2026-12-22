@@ -9,7 +9,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && \
     rm -rf /var/lib/apt/lists/* && \
-    corepack enable && corepack prepare pnpm@10.34.10 --activate
+    corepack enable && corepack prepare pnpm@12.30.1 --activate
 COPY packages/db/package.json ./package.json
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --prod

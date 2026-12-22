@@ -62,7 +62,7 @@ flowchart LR
 ### Prerequisites
 
 * Node.js 22+
-* `pnpm@10.34.10` (`corepack enable`)
+* `pnpm@12.30.1` (`corepack enable`)
 * `yq` (for OpenAPI contract validation)
 * Podman (for container builds and full-stack E2E suites)
 

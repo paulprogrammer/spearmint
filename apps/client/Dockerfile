@@ -12,7 +12,7 @@ ARG BUILDER_IMAGE=deps
 FROM node:22-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache libc6-compat && \
-    corepack enable && corepack prepare pnpm@10.34.10 --activate
+    corepack enable && corepack prepare pnpm@12.30.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/client/package.json ./apps/client/package.json
 COPY packages/contracts/package.json ./packages/contracts/package.json

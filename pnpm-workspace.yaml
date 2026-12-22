@@ -1,3 +1,15 @@
 packages:
   - apps/*
   - packages/*
+overrides:
+  '@types/pg': '8.18.0'
+allowBuilds:
+  '@prisma/engines': true
+  esbuild: true
+  prisma: true
+minimumReleaseAgeExclude:
+  - '@isaacs/nonrecursive-glob-match@1.1.10'
+  - hookified@3.3.1
+  - lru-cache@11.6.6
+  - minimatch@11.0.22
+  - tinybench@6.2.6
