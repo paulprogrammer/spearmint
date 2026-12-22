@@ -2,7 +2,7 @@ import enPeppermint from "../locales/en/peppermint.json";
 
 const dict: Record<string, string> = enPeppermint as Record<string, string>;
 
-export function useTranslation(_ns?: string) {
+function useTranslation(_ns?: string) {
   const t = (key: string, vars?: Record<string, string | number>): string => {
     let value = dict[key] ?? key;
     if (vars && typeof value === "string") {

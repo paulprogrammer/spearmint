@@ -30,19 +30,6 @@ export function getRuntimeConfig(): Required<SpearmintRuntimeConfig> {
   };
 }
 
-export function getBaseUrl(fallback = "/"): string {
-  return getRuntimeConfig().BASE_URL || fallback;
-}
-
-export function getDashboardUrl(fallback = "/"): string {
-  return getRuntimeConfig().DASHBOARD_URL || fallback;
-}
-
 export function getKnowledgeBaseUrl(fallback = ""): string {
   return getRuntimeConfig().KNOWLEDGE_BASE_URL || fallback;
-}
-
-export function getHelpCenterUrl(fallback = "/knowledge-base"): string {
-  const cfg = getRuntimeConfig();
-  return cfg.KNOWLEDGE_BASE_URL || cfg.BASE_URL || fallback;
 }
