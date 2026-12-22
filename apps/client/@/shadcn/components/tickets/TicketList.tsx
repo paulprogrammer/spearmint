@@ -1,5 +1,5 @@
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/shadcn/ui/context-menu';
-import moment from 'moment';
+import { formatDate } from "~lib/dates";
 import Link from "~lib/router";
 import { Ticket, UISettings } from '../../types/tickets';
 
@@ -50,7 +50,7 @@ export default function TicketList({
                   <div className="flex flex-row space-x-3 items-center">
                     {uiSettings.showDates && (
                       <span className="text-xs">
-                        {moment(ticket.createdAt).format("DD/MM/yyyy")}
+                        {formatDate(ticket.createdAt)}
                       </span>
                     )}
                     {/* Status pill (open/closed) matching /issues/open & /issues/closed */}

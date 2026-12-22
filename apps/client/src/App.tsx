@@ -1,20 +1,19 @@
 //@ts-nocheck
-import "@radix-ui/themes/styles.css";
 import "../styles/globals.css";
 
 import React, { Suspense, lazy } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Theme } from "@radix-ui/themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 
 import { BrandProvider } from "../store/brand";
 import { FeatureFlagsProvider } from "../store/flags";
 import { SessionProvider, useUser } from "../store/session";
-import PortalLayout from "../layouts/portalLayout";
-import Settings from "../layouts/settings";
-import ShadLayout from "../layouts/shad";
 import { Toaster } from "@/shadcn/ui/toaster";
+
+const PortalLayout = lazy(() => import("../layouts/portalLayout"));
+const Settings = lazy(() => import("../layouts/settings"));
+const ShadLayout = lazy(() => import("../layouts/shad"));
 
 const queryClient = new QueryClient();
 
@@ -189,19 +188,19 @@ export default function App() {
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
         <QueryClientProvider client={queryClient}>
           <FeatureFlagsProvider>
-<BrandProvider>
-            <SessionProvider>
-              <Theme appearance="inherit">
+            <BrandProvider>
+              <SessionProvider>
                 <Auth>
-                  <PortalLayout>
-                    <AppRoutes />
-                    <Toaster />
-                  </PortalLayout>
+                  <Suspense fallback={null}>
+                    <PortalLayout>
+                      <AppRoutes />
+                      <Toaster />
+                    </PortalLayout>
+                  </Suspense>
                 </Auth>
-              </Theme>
-            </SessionProvider>
-          </BrandProvider>
-</FeatureFlagsProvider>
+              </SessionProvider>
+            </BrandProvider>
+          </FeatureFlagsProvider>
         </QueryClientProvider>
       </ThemeProvider>
     );
@@ -212,21 +211,21 @@ export default function App() {
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
         <QueryClientProvider client={queryClient}>
           <FeatureFlagsProvider>
-<BrandProvider>
-            <SessionProvider>
-              <Theme appearance="inherit">
+            <BrandProvider>
+              <SessionProvider>
                 <Auth>
-                  <ShadLayout>
-                    <Settings>
-                      <AppRoutes />
-                      <Toaster />
-                    </Settings>
-                  </ShadLayout>
+                  <Suspense fallback={null}>
+                    <ShadLayout>
+                      <Settings>
+                        <AppRoutes />
+                        <Toaster />
+                      </Settings>
+                    </ShadLayout>
+                  </Suspense>
                 </Auth>
-              </Theme>
-            </SessionProvider>
-          </BrandProvider>
-</FeatureFlagsProvider>
+              </SessionProvider>
+            </BrandProvider>
+          </FeatureFlagsProvider>
         </QueryClientProvider>
       </ThemeProvider>
     );
@@ -236,19 +235,19 @@ export default function App() {
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
       <QueryClientProvider client={queryClient}>
         <FeatureFlagsProvider>
-<BrandProvider>
-          <SessionProvider>
-            <Theme appearance="inherit">
+          <BrandProvider>
+            <SessionProvider>
               <Auth>
-                <ShadLayout>
-                  <AppRoutes />
-                  <Toaster />
-                </ShadLayout>
+                <Suspense fallback={null}>
+                  <ShadLayout>
+                    <AppRoutes />
+                    <Toaster />
+                  </ShadLayout>
+                </Suspense>
               </Auth>
-            </Theme>
-          </SessionProvider>
-        </BrandProvider>
-</FeatureFlagsProvider>
+            </SessionProvider>
+          </BrandProvider>
+        </FeatureFlagsProvider>
       </QueryClientProvider>
     </ThemeProvider>
   );

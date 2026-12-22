@@ -1,5 +1,5 @@
 
-import moment from "moment";
+import { formatDate } from "~lib/dates";
 import Link from "~lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../store/session";
@@ -62,7 +62,7 @@ export default function NotificationsPage() {
                       mark as read
                     </Button>
                     <span className="text-xs text-muted-foreground">
-                      {moment(item.createdAt).format("DD/MM/yyyy")}
+                      {formatDate(item.createdAt)}
                     </span>
                   </div>
                 </div>

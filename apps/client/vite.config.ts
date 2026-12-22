@@ -76,5 +76,27 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: "dist",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (/\/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) {
+            return "vendor-react";
+          }
+          if (id.includes("/@tanstack/")) {
+            return "vendor-query";
+          }
+          if (id.includes("/@radix-ui/") || id.includes("/@headlessui/") || id.includes("/cmdk/")) {
+            return "vendor-ui";
+          }
+          if (id.includes("/lucide-react/") || id.includes("/@heroicons/")) {
+            return "vendor-icons";
+          }
+          if (/\/node_modules\/(unified|remark-|rehype-|mdast-|hast-|micromark|unist-|vfile|property-information)/.test(id)) {
+            return "vendor-markdown";
+          }
+        },
+      },
+    },
   },
 }));

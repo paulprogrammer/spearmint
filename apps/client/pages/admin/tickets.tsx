@@ -1,5 +1,5 @@
 import { authFetch } from "~lib/auth";
-import moment from "moment";
+import { formatDate } from "~lib/dates";
 import { useRouter } from "~lib/router";
 import React, { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -284,7 +284,7 @@ export default function Clients() {
         accessorKey: "createdAt",
         id: "created",
         cell: ({ getValue }: any) => {
-          const now = moment(getValue()).format("DD/MM/YYYY");
+          const now = formatDate(getValue() as string);
           return <span className="">{now}</span>;
         },
       },

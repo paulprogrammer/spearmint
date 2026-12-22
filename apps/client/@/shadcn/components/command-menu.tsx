@@ -1,5 +1,5 @@
 import { authFetch } from "~lib/auth";
-import { Button } from "@radix-ui/themes";
+import { Button } from "@/shadcn/ui/button";
 import {
     AlertCircle,
     CheckCircle2,
@@ -17,7 +17,7 @@ import {
     User2,
     UserPlus2,
 } from "lucide-react";
-import moment from "moment";
+import { formatRelative } from "~lib/dates";
 import { useRouter } from "~lib/router";
 
 import {
@@ -214,7 +214,7 @@ export function CommandMenu() {
                     >
                       <span>{ticket.title}</span>
                       <span className="text-xs text-muted-foreground">
-                        #{ticket.id} • {ticket.assignedTo?.name || "Unassigned"} • {moment(ticket.createdAt).fromNow()}
+                        #{ticket.id} • {ticket.assignedTo?.name || "Unassigned"} • {formatRelative(ticket.createdAt)}
                       </span>
                     </CommandItem>
                   ))}
@@ -232,7 +232,7 @@ export function CommandMenu() {
                     >
                       <span>{ticket.title}</span>
                       <span className="text-xs text-muted-foreground">
-                        #{ticket.id} • {ticket.assignedTo?.name || "Unassigned"} • {moment(ticket.createdAt).fromNow()}
+                        #{ticket.id} • {ticket.assignedTo?.name || "Unassigned"} • {formatRelative(ticket.createdAt)}
                       </span>
                     </CommandItem>
                   ))}

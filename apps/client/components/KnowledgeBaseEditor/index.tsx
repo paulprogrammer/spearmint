@@ -13,7 +13,7 @@ import { Textarea } from "@/shadcn/ui/textarea";
 import { MarkdownEditor } from "../MarkdownEditor";
 import MarkdownRenderer from "../MarkdownRenderer";
 import { Ellipsis, Link2 } from "lucide-react";
-import moment from "moment";
+import { formatTime } from "~lib/dates";
 import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import { useDebounce } from "use-debounce";
@@ -241,7 +241,7 @@ export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { k
           ) : (
             <span className="cursor-pointer">
               last saved:{" "}
-              {lastSaved ? moment(lastSaved).format("hh:mm:ss") : "—"}
+              {lastSaved ? formatTime(lastSaved) : "—"}
             </span>
           )}
           <span className="text-xs text-gray-500">

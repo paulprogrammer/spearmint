@@ -1,4 +1,4 @@
-import moment from 'moment';
+import { formatDate } from "~lib/dates";
 import Link from "~lib/router";
 import { useState } from 'react';
 import { KanbanColumn, UISettings } from '../../types/tickets';
@@ -96,7 +96,7 @@ export default function TicketKanban({
                     <div className="flex flex-wrap gap-2 mt-1">
                       {uiSettings.showDates && (
                         <span className="text-xs text-gray-500 flex-shrink-0">
-                          {moment(ticket.createdAt).format("DD/MM/yyyy")}
+                          {formatDate(ticket.createdAt)}
                         </span>
                       )}
 

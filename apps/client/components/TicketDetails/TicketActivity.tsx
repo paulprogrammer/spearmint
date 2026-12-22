@@ -1,5 +1,5 @@
 import React from "react";
-import moment from "moment";
+import { formatDateTime } from "~lib/dates";
 import TicketDetailContent from "../TicketDetailContent";
 import { MessageList } from "./MessageList";
 import type { PreviewAttachment, TicketDetail, TicketFile } from "./types";
@@ -34,7 +34,7 @@ export function TicketActivity({
                 Created by
                 <strong className="ml-1">{ticket.createdBy.name}</strong> at{" "}
               </span>
-              <span>{moment(ticket.createdAt).format("LLL")}</span>
+              <span>{formatDateTime(ticket.createdAt)}</span>
               {ticket.client?.name && (
                 <span>
                   for <strong>{ticket.client.name}</strong>
@@ -44,7 +44,7 @@ export function TicketActivity({
           ) : (
             <div className="flex flex-row space-x-1">
               <span>Created at </span>
-              <strong>{moment(ticket.createdAt).format("LLL")}</strong>
+              <strong>{formatDateTime(ticket.createdAt)}</strong>
               {ticket.client?.name && (
                 <span>
                   for <strong>{ticket.client.name}</strong>
@@ -59,7 +59,7 @@ export function TicketActivity({
             <div className="flex items-center gap-2 mb-1 text-xs text-muted-foreground">
               <span className="font-medium">{ticket.createdBy?.name || "Unknown"}</span>
               <span>•</span>
-              <span>{moment(ticket.createdAt).format("LLL")}</span>
+              <span>{formatDateTime(ticket.createdAt)}</span>
               <span className="ml-auto text-[10px] uppercase tracking-wider opacity-60">
                 Original message
               </span>

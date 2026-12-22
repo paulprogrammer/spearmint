@@ -29,7 +29,7 @@ import {
 } from "@/shadcn/ui/context-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shadcn/ui/popover";
 import { CheckIcon, Filter, X } from "lucide-react";
-import moment from "moment";
+import { formatDate } from "~lib/dates";
 import Link from "~lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
@@ -528,7 +528,7 @@ export default function Tickets() {
                           <div className="flex flex-row space-x-3 items-center">
                             <div>
                               <span className="text-xs">
-                                {moment(ticket.createdAt).format("DD/MM/yyyy")}
+                                {formatDate(ticket.createdAt)}
                               </span>
                             </div>
                             <div>

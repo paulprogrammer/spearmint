@@ -1,6 +1,6 @@
 import useTranslation from "~lib/i18n";
 import Loader from "react-spinners/ClipLoader";
-import moment from "moment";
+import { formatDate } from "~lib/dates";
 import Link from "~lib/router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -106,7 +106,7 @@ export default function Tickets() {
                       <div className="flex flex-row space-x-3 items-center">
                         <div>
                           <span className="text-xs">
-                            {moment(ticket.createdAt).format("DD/MM/yyyy")}
+                            {formatDate(ticket.createdAt)}
                           </span>
                         </div>
                         <div>

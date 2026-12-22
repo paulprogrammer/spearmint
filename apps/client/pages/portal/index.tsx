@@ -5,7 +5,7 @@ import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 
 
-import moment from "moment";
+import { formatDate } from "~lib/dates";
 import { useUser } from "../../store/session";
 import { v2Json } from "~lib/v2-api";
 import {
@@ -169,7 +169,7 @@ export default function Home() {
                                 )}
                               </TableCell>
                               <TableCell className="px-3 py-1 text-sm text-gray-500 dark:text-white w-[110px]">
-                                {moment(item.createdAt).format("DD/MM/YYYY")}
+                                {formatDate(item.createdAt)}
                               </TableCell>
                               <TableCell className="px-3 py-1 text-sm text-gray-500 w-[130px] dark:text-white truncate whitespace-nowrap">
                                 {item.assignedTo ? item.assignedTo.name : "-"}

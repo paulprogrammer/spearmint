@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import type { PreviewAttachment, TicketDetail, TicketFile } from "./types";
-import moment from "moment";
+import { formatDateTime } from "~lib/dates";
 import { Avatar, AvatarFallback, AvatarImage } from "@/shadcn/ui/avatar";
 import { Download, Play } from "lucide-react";
 import { renderInlineMarkdown } from "./utils";
@@ -54,9 +54,7 @@ export function MessageList({ ticket, files, isPortal, onPreview }: MessageListP
                           {name}
                         </span>
                         <span className="text-[11px]">
-                          {moment(item.createdAt).format(
-                            "LLL"
-                          )}
+                          {formatDateTime(item.createdAt)}
                         </span>
                       </div>
 
