@@ -18,7 +18,14 @@ export default function LoginPage() {
 
   const handleOidcLogin = () => {
     if (oidc?.authorizationUrl) {
-      window.location.href = oidc.authorizationUrl;
+      const target = new URL(oidc.authorizationUrl, window.location.origin);
+      if (!target.searchParams.has("redirect_uri")) {
+        target.searchParams.set("redirect_uri", `${window.location.origin}/auth/oidc`);
+      }
+      if (!target.searchParams.has("state")) {
+        target.searchParams.set("state", "local");
+      }
+      window.location.href = target.toString();
       return;
     }
     window.location.href = "/auth/oidc";
