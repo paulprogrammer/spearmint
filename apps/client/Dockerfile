@@ -15,11 +15,13 @@ RUN apk add --no-cache libc6-compat && \
     corepack enable && corepack prepare pnpm@10.34.10 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/client/package.json ./apps/client/package.json
+COPY packages/contracts/package.json ./packages/contracts/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --filter client... --frozen-lockfile --ignore-scripts
 
 FROM ${BUILDER_IMAGE} AS build
 WORKDIR /app
+COPY packages/contracts ./packages/contracts
 COPY apps/client ./apps/client
 
 RUN pnpm --filter client build

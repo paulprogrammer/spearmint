@@ -1,12 +1,16 @@
+import type { components } from "@spearmint/contracts/v2";
 import { ApiError } from "~lib/v2-api";
 import type { PickerOption } from "./types";
+
+export type TicketPriority = components["schemas"]["TicketPriority"];
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 /** The API calls "medium" priority "normal". */
-export function toApiPriority(priority: string): string {
+export function toApiPriority(priority: string): TicketPriority {
   const p = priority.toLowerCase();
-  return p === "medium" ? "normal" : p;
+  if (p === "low" || p === "high") return p;
+  return "normal";
 }
 
 /** "Client / Business Unit" picker options for active business units only. */

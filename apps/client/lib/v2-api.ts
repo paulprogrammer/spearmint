@@ -1,3 +1,4 @@
+import type { components } from "@spearmint/contracts/v2";
 import { authFetch } from "./auth";
 
 export async function logoutSession(): Promise<void> {
@@ -12,13 +13,7 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
-export interface ProblemDetails {
-  type?: string;
-  title?: string;
-  status?: number;
-  detail?: string;
-  code?: string;
-}
+export type ProblemDetails = Partial<components["schemas"]["ProblemDetails"]>;
 
 export class ApiError extends Error {
   status: number;

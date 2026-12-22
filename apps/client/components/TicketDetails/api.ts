@@ -2,6 +2,7 @@
  * Ticket-details HTTP calls. Pure functions over v2Fetch/v2Json: every non-2xx
  * rejects with ApiError, so callers decide how to surface it.
  */
+import type { components } from "@spearmint/contracts/v2";
 import { v2Fetch, v2Json } from "~lib/v2-api";
 import type { PickerOption, TicketDetail, TicketFile } from "./types";
 import { buildBusinessUnitOptions, toApiPriority } from "./utils";
@@ -15,18 +16,19 @@ export function fetchTicket(id: string, portal = false): Promise<TicketDetail> {
   return v2Json<TicketDetail>(ticketPath(id, portal));
 }
 
-export interface TicketPatch {
-  title?: string;
-  detail?: string | null;
+export type TicketPatch = Omit<
+  components["schemas"]["UpdateStaffTicketRequest"],
+  "priority"
+> & {
   priority?: string;
-  isComplete?: boolean;
-  public?: boolean;
-  assignedToId?: string | null;
-}
+};
 
 export function patchTicket(id: string, patch: TicketPatch): Promise<unknown> {
-  const body: TicketPatch = { ...patch };
-  if (body.priority !== undefined) body.priority = toApiPriority(body.priority);
+  const { priority, ...rest } = patch;
+  const body: components["schemas"]["UpdateStaffTicketRequest"] = {
+    ...rest,
+    ...(priority !== undefined ? { priority: toApiPriority(priority) } : {}),
+  };
   return v2Json(ticketPath(id), { method: "PATCH", body: JSON.stringify(body) });
 }
 

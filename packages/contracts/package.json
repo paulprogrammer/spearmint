@@ -3,7 +3,21 @@
   "version": "2.0.0-alpha.1",
   "private": true,
   "description": "OpenAPI 3.1.0 domain contracts for the Spearmint /api/v2 service suite",
+  "types": "./generated/v2.d.ts",
+  "exports": {
+    ".": {
+      "types": "./generated/v2.d.ts"
+    },
+    "./v2": {
+      "types": "./generated/v2.d.ts"
+    }
+  },
   "scripts": {
-    "validate": "node scripts/validate.mjs"
+    "validate": "node scripts/validate.mjs",
+    "generate": "openapi-typescript v2/openapi.yaml -o generated/v2.d.ts",
+    "check:types": "openapi-typescript v2/openapi.yaml -o /tmp/v2-check.d.ts && diff -u generated/v2.d.ts /tmp/v2-check.d.ts && rm -f /tmp/v2-check.d.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0"
   }
 }

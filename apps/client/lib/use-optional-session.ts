@@ -1,3 +1,4 @@
+import type { components } from "@spearmint/contracts/v2";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "./v2-api";
 import {
@@ -6,13 +7,10 @@ import {
   fetchProfile,
 } from "./profile";
 
-export interface OptionalUser {
-  id: string;
-  email: string;
-  name: string;
-  isAdmin: boolean;
-  isExternal: boolean;
-}
+export type OptionalUser = Pick<
+  components["schemas"]["UserProfile"],
+  "id" | "email" | "name" | "isAdmin" | "isExternal"
+>;
 
 /**
  * Session lookup for public pages: never redirects, resolves to `null` when
