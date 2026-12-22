@@ -532,7 +532,8 @@ export interface paths {
          */
         get: operations["listPublicTickets"];
         put?: never;
-        post?: never;
+        /** Anonymous ticket creation is disallowed (always returns 405 Method Not Allowed) */
+        post: operations["disallowPublicTicketCreate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1410,8 +1411,19 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        TicketViewContext: {
+            /** @enum {string} */
+            scope: "estate" | "tenant" | "business_unit" | "portal" | "public_tenant";
+            label: string;
+            clientId?: string | null;
+            clientName?: string | null;
+            businessUnitId?: string | null;
+            businessUnitName?: string | null;
+            businessUnitSlug?: string | null;
+        };
         StaffTicketListResponse: {
             items: components["schemas"]["StaffTicket"][];
+            viewContext?: components["schemas"]["TicketViewContext"];
             pageInfo: components["schemas"]["PageInfo"];
         };
         CreateStaffTicketRequest: {
@@ -1490,6 +1502,7 @@ export interface components {
         };
         PublicTicketListResponse: {
             items: components["schemas"]["PublicTicket"][];
+            viewContext?: components["schemas"]["TicketViewContext"];
             pageInfo: components["schemas"]["PageInfo"];
         };
         /** @description Strict external-facing ticket projection; internal comments and staff metadata are excluded. */
@@ -1511,6 +1524,7 @@ export interface components {
         };
         PortalTicketListResponse: {
             items: components["schemas"]["PortalTicket"][];
+            viewContext?: components["schemas"]["TicketViewContext"];
             pageInfo: components["schemas"]["PageInfo"];
         };
         CreatePortalTicketRequest: {
@@ -1547,8 +1561,16 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        KnowledgeViewContext: {
+            /** @enum {string} */
+            scope: "estate" | "tenant" | "public_tenant";
+            label: string;
+            clientId?: string | null;
+            clientName?: string | null;
+        };
         ArticleListResponse: {
             items: components["schemas"]["Article"][];
+            viewContext?: components["schemas"]["KnowledgeViewContext"];
             pageInfo: components["schemas"]["PageInfo"];
         };
         CreateArticleRequest: {
@@ -2841,6 +2863,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getTicketMetrics: {
@@ -3096,6 +3119,26 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    disallowPublicTicketCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Method Not Allowed (Allow: GET) */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getPublicTicket: {
         parameters: {
             query?: never;
@@ -3177,6 +3220,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getPortalTicket: {
@@ -3461,6 +3505,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
     };
@@ -3511,6 +3556,7 @@ export interface operations {
                     "application/json": components["schemas"]["Article"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

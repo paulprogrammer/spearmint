@@ -412,7 +412,7 @@ paths:
         - public-tickets
       responses:
         "405":
-          description: Method Not Allowed (Allow: GET)
+          description: "Method Not Allowed (Allow: GET)"
           content:
             application/problem+json:
               schema:
