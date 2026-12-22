@@ -144,6 +144,8 @@ paths:
           $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
         "403":
           $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
         "409":
           $ref: "../common/problem-details.yaml#/components/responses/Conflict"
 
@@ -172,6 +174,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Article"
+        "400":
+          $ref: "../common/problem-details.yaml#/components/responses/BadRequest"
         "401":
           $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
         "403":
@@ -309,6 +313,30 @@ components:
           type: string
           format: date-time
 
+    KnowledgeViewContext:
+      type: object
+      additionalProperties: false
+      required:
+        - scope
+        - label
+      properties:
+        scope:
+          type: string
+          enum:
+            - estate
+            - tenant
+            - public_tenant
+        label:
+          type: string
+        clientId:
+          type:
+            - string
+            - "null"
+        clientName:
+          type:
+            - string
+            - "null"
+
     ArticleListResponse:
       type: object
       additionalProperties: false
@@ -320,6 +348,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Article"
+        viewContext:
+          $ref: "#/components/schemas/KnowledgeViewContext"
         pageInfo:
           $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
 

@@ -44,6 +44,7 @@ I spearmint_common h_deep
 # ClientTicketParam cid:str tid:str
 # BodyParam payload:str
 # KeyBodyParam id:str payload:str
+# ScopeFilterParam cid:str buid:str
 # PortalListParam uid:str email:str is_ext:int is_admin:int
 # AccessParam tid:str uid:str email:str is_ext:int is_admin:int
 # PortalCreateParam uid:str email:str uname:str payload:str
@@ -51,6 +52,8 @@ I spearmint_common h_deep
 # AccessRow allowed:int
 # TextRow id:str
 # PortalCreateRow code_num:int id:str
+# StatusPayloadRow code_num:int payload:json
+# ViewContextDto scope:str label:str clientId:str clientName:str businessUnitId:str businessUnitName:str businessUnitSlug:str
 # TicketMetrics open:int closed:int unassigned:int
 # TimeEntryDto id:str ticketId:str userId:str title:str minutes:int createdAt:str
 # PortalCommentDto id:str text:str authorName:str createdAt:str
@@ -87,11 +90,12 @@ I spearmint_common h_deep
                 WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
                   AND b."active" = true AND c."active" = true
               ))
-              OR (lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
+              OR (t."businessUnitId" IS NULL AND lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
                 SELECT 1 FROM "UserBusinessUnit" ubu
                 JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId"
                 JOIN "Client" c ON c."id" = b."clientId"
                 WHERE ubu."userId" = :uid AND b."active" = true AND c."active" = true
+                  AND (t."clientId" IS NULL OR t."clientId" = c."id")
               ))
             )
           ) THEN 1
@@ -129,6 +133,7 @@ I spearmint_common h_deep
         CROSS JOIN norm
         WHERE lower(d."hostname") = norm.h
           AND d."status" = 'active'
+          AND d."surface"::text IN ('portal', 'both')
         LIMIT 1
     """ "TextRow" $ p
     ? = $ rows 0
@@ -211,27 +216,43 @@ I spearmint_common h_deep
             @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
             L p N KeyParam 1
             . S $ p id 0 $ cid
-            L rows @4 query $ db """
+            L vctx @4 query $ db """
                 SELECT
-                  t."id", t."Number" AS number, t."title", t."detail",
-                  CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-                  t."isComplete",
-                  CASE WHEN b."id" IS NOT NULL
-                    THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
-                    ELSE null
-                  END AS "businessUnit",
-                  to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-                  to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-                FROM "Ticket" t
-                LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
-                LEFT JOIN "Client" c ON c."id" = b."clientId"
-                WHERE t."clientId" = :id AND t."public" = true AND t."hidden" = false
-                ORDER BY t."createdAt" DESC
-            """ "PublicTicketSummary" $ p
-            ? = $ rows 0
+                  'public_tenant'::text AS scope,
+                  ('Public: ' || c."name")::text AS label,
+                  c."id" AS "clientId",
+                  c."name" AS "clientName",
+                  null::text AS "businessUnitId",
+                  null::text AS "businessUnitName",
+                  null::text AS "businessUnitSlug"
+                FROM "Client" c
+                WHERE c."id" = :id
+                LIMIT 1
+            """ "ViewContextDto" $ p
+            ? = $ vctx 0
                 @1 deny_err > req
-                L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
-                @4 reply > req 200 "Content-Type: application/json" $ body
+                L rows @4 query $ db """
+                    SELECT
+                      t."id", t."Number" AS number, t."title", t."detail",
+                      CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+                      t."isComplete",
+                      CASE WHEN b."id" IS NOT NULL
+                        THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                        ELSE null
+                      END AS "businessUnit",
+                      to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+                      to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+                    FROM "Ticket" t
+                    LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+                    LEFT JOIN "Client" c ON c."id" = b."clientId"
+                    WHERE t."clientId" = :id AND t."public" = true AND t."hidden" = false
+                    ORDER BY t."createdAt" DESC
+                """ "PublicTicketSummary" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
+                    L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+                    @4 reply > req 200 $ rh $ body
 
 : h_get_public_ticket:int req:handle tid:str
     L db @2 connect "postgresql" env "DATABASE_URL"
@@ -277,39 +298,101 @@ I spearmint_common h_deep
 
 // --- Staff Ticket Handlers ---
 
+: resolve_staff_scope:ViewContextDto db:handle cid:str buid:str
+    L p N ScopeFilterParam 1
+    . S $ p cid 0 $ cid
+    . S $ p buid 0 $ buid
+    @4 query $ db """
+        WITH inp AS (
+          SELECT NULLIF(trim(:cid::text), '') AS cid, NULLIF(trim(:buid::text), '') AS buid
+        )
+        SELECT
+          'business_unit'::text AS scope,
+          (c."name" || ' / ' || b."name" || ' (' || b."slug" || ')')::text AS label,
+          c."id" AS "clientId",
+          c."name" AS "clientName",
+          b."id" AS "businessUnitId",
+          b."name" AS "businessUnitName",
+          b."slug" AS "businessUnitSlug"
+        FROM inp
+        JOIN "BusinessUnit" b ON b."id" = inp.buid
+        JOIN "Client" c ON c."id" = b."clientId"
+        WHERE inp.buid IS NOT NULL AND (inp.cid IS NULL OR c."id" = inp.cid)
+        UNION ALL
+        SELECT
+          'tenant'::text AS scope,
+          ('Tenant: ' || c."name")::text AS label,
+          c."id" AS "clientId",
+          c."name" AS "clientName",
+          null::text AS "businessUnitId",
+          null::text AS "businessUnitName",
+          null::text AS "businessUnitSlug"
+        FROM inp
+        JOIN "Client" c ON c."id" = inp.cid
+        WHERE inp.buid IS NULL AND inp.cid IS NOT NULL
+        UNION ALL
+        SELECT
+          'estate'::text AS scope,
+          'Estate-wide (All Tenants & BUs)'::text AS label,
+          null::text AS "clientId",
+          null::text AS "clientName",
+          null::text AS "businessUnitId",
+          null::text AS "businessUnitName",
+          null::text AS "businessUnitSlug"
+        FROM inp
+        WHERE inp.buid IS NULL AND inp.cid IS NULL
+        LIMIT 1
+    """ "ViewContextDto" $ p
+
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_staff_tickets:int req:handle
+    L raw_cid hdr $ req "x-spearmint-client-id"
+    L cid ? gt sl $ raw_cid 0 $ raw_cid hdr $ req "x-tenant-id"
+    L raw_buid hdr $ req "x-spearmint-business-unit-id"
+    L buid ? gt sl $ raw_buid 0 $ raw_buid hdr $ req "x-business-unit-id"
     L db @2 connect "postgresql" env "DATABASE_URL"
     ? = $ db 0
         @1 deny_err > req
-        L p N DummyParam 1
-        . S $ p val 0 1
-        L rows @4 query $ db """
-            SELECT
-              t."id", t."Number" AS number, t."title", t."detail",
-              CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-              t."isComplete", t."public", t."name" AS "requesterName", t."email" AS "requesterEmail",
-              t."userId" AS "assignedToId", au."name" AS "assignedToName",
-              t."linked"->>'externalMessageId' AS "externalMessageId",
-              t."linked"->>'inReplyToMessageId' AS "inReplyToMessageId",
-              CASE WHEN b."id" IS NOT NULL
-                THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
-                ELSE null
-              END AS "businessUnit",
-              to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-              to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-            FROM "Ticket" t
-            LEFT JOIN "User" au ON au."id" = t."userId"
-            LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
-            LEFT JOIN "Client" c ON c."id" = b."clientId"
-            WHERE :val = 1
-            ORDER BY t."createdAt" DESC
-        """ "TicketSummary" $ p
-        ? = $ rows 0
+        L vctx @3 resolve_staff_scope $ db $ cid $ buid
+        ? = $ vctx 0
             @1 deny_err > req
-            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
-            @4 reply > req 200 "Content-Type: application/json" $ body
+            ? = sl $ vctx 0
+                @5 problem > req 404 "Not Found" "context_not_found" "Requested tenant or business unit context was not found."
+                L p N ScopeFilterParam 1
+                . S $ p cid 0 $ cid
+                . S $ p buid 0 $ buid
+                L rows @4 query $ db """
+                    WITH inp AS (
+                      SELECT NULLIF(trim(:cid::text), '') AS cid, NULLIF(trim(:buid::text), '') AS buid
+                    )
+                    SELECT
+                      t."id", t."Number" AS number, t."title", t."detail",
+                      CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+                      t."isComplete", t."public", t."name" AS "requesterName", t."email" AS "requesterEmail",
+                      t."userId" AS "assignedToId", au."name" AS "assignedToName",
+                      t."linked"->>'externalMessageId' AS "externalMessageId",
+                      t."linked"->>'inReplyToMessageId' AS "inReplyToMessageId",
+                      CASE WHEN b."id" IS NOT NULL
+                        THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                        ELSE null
+                      END AS "businessUnit",
+                      to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+                      to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+                    FROM "Ticket" t
+                    CROSS JOIN inp
+                    LEFT JOIN "User" au ON au."id" = t."userId"
+                    LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+                    LEFT JOIN "Client" c ON c."id" = b."clientId"
+                    WHERE (inp.buid IS NULL OR t."businessUnitId" = inp.buid)
+                      AND (inp.cid IS NULL OR COALESCE(t."clientId", b."clientId") = inp.cid)
+                    ORDER BY t."createdAt" DESC
+                """ "TicketSummary" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
+                    L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+                    @4 reply > req 200 $ rh $ body
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
@@ -325,61 +408,98 @@ M "guard" "require_role:staff"
             . S $ p payload 0 $ bstr
             L created @4 query $ db """
                 WITH j AS (SELECT :payload::jsonb AS d),
+                req_bu AS (SELECT NULLIF(trim(COALESCE(j.d->>'businessUnitId', '')), '') AS bu_id FROM j),
                 bu AS (
-                  SELECT b."id", b."clientId" FROM "BusinessUnit" b, j
-                  WHERE b."id" = NULLIF(trim(j.d->>'businessUnitId'), '') LIMIT 1
+                  SELECT b."id", b."clientId" FROM "BusinessUnit" b, req_bu
+                  WHERE b."id" = req_bu.bu_id LIMIT 1
+                ),
+                chk AS (
+                  SELECT CASE
+                    WHEN length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
+                    WHEN jsonb_exists(j.d, 'priority') AND lower(COALESCE(j.d->>'priority', '')) NOT IN ('low', 'normal', 'high') THEN 400
+                    WHEN (SELECT bu_id FROM req_bu) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bu) THEN 404
+                    ELSE 201
+                  END AS code_num
+                  FROM j
+                ),
+                ins AS (
+                  INSERT INTO "Ticket" (
+                    "id", "title", "detail", "priority", "isComplete", "public", "fromImap",
+                    "name", "email", "userId", "businessUnitId", "clientId", "linked",
+                    "createdAt", "updatedAt"
+                  )
+                  SELECT
+                    gen_random_uuid()::text, trim(j.d->>'title'), NULLIF(j.d->>'detail', ''),
+                    CASE WHEN lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE 'normal' END,
+                    false, COALESCE((j.d->>'public')::boolean, false), false,
+                    NULLIF(trim(j.d->>'requesterName'), ''), NULLIF(trim(j.d->>'requesterEmail'), ''),
+                    NULLIF(trim(j.d->>'assignedToId'), ''),
+                    (SELECT "id" FROM bu), (SELECT "clientId" FROM bu),
+                    CASE WHEN NULLIF(trim(j.d->>'externalMessageId'), '') IS NOT NULL OR NULLIF(trim(j.d->>'inReplyToMessageId'), '') IS NOT NULL
+                      THEN jsonb_strip_nulls(jsonb_build_object(
+                        'externalMessageId', NULLIF(trim(j.d->>'externalMessageId'), ''),
+                        'inReplyToMessageId', NULLIF(trim(j.d->>'inReplyToMessageId'), '')
+                      ))
+                      ELSE null
+                    END,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                  FROM j, chk
+                  WHERE chk.code_num = 201
+                  RETURNING "id"
                 )
-                INSERT INTO "Ticket" (
-                  "id", "title", "detail", "priority", "isComplete", "public", "fromImap",
-                  "name", "email", "userId", "businessUnitId", "clientId", "linked",
-                  "createdAt", "updatedAt"
-                )
-                SELECT
-                  gen_random_uuid()::text, trim(j.d->>'title'), NULLIF(j.d->>'detail', ''),
-                  CASE WHEN lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE 'normal' END,
-                  false, COALESCE((j.d->>'public')::boolean, false), false,
-                  NULLIF(trim(j.d->>'requesterName'), ''), NULLIF(trim(j.d->>'requesterEmail'), ''),
-                  NULLIF(trim(j.d->>'assignedToId'), ''),
-                  (SELECT "id" FROM bu), (SELECT "clientId" FROM bu),
-                  CASE WHEN NULLIF(trim(j.d->>'externalMessageId'), '') IS NOT NULL OR NULLIF(trim(j.d->>'inReplyToMessageId'), '') IS NOT NULL
-                    THEN jsonb_strip_nulls(jsonb_build_object(
-                      'externalMessageId', NULLIF(trim(j.d->>'externalMessageId'), ''),
-                      'inReplyToMessageId', NULLIF(trim(j.d->>'inReplyToMessageId'), '')
-                    ))
-                    ELSE null
-                  END,
-                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-                FROM j
-                WHERE length(trim(COALESCE(j.d->>'title', ''))) > 0
-                RETURNING "id"
-            """ "TextRow" $ p
+                SELECT chk.code_num, COALESCE((SELECT "id" FROM ins), '') AS id FROM chk
+            """ "PortalCreateRow" $ p
             ? = $ created 0
                 @1 deny_err > req
-                ? = sl $ created 0
-                    @5 problem > req 400 "Bad Request" "missing_title" "Ticket title is required."
-                    L full @2 query_staff_ticket $ db G $ created id 0
-                    ? = $ full 0
-                        @1 deny_err > req
-                        @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
+                L st_code G $ created code_num 0
+                ? = $ st_code 400
+                    @5 problem > req 400 "Bad Request" "invalid_ticket" "Valid ticket title and priority (low|normal|high) are required."
+                    ? = $ st_code 404
+                        @5 problem > req 404 "Not Found" "business_unit_not_found" "Target Business Unit not found."
+                        L full @2 query_staff_ticket $ db G $ created id 0
+                        ? = $ full 0
+                            @1 deny_err > req
+                            @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_metrics:int req:handle
+    L raw_cid hdr $ req "x-spearmint-client-id"
+    L cid ? gt sl $ raw_cid 0 $ raw_cid hdr $ req "x-tenant-id"
+    L raw_buid hdr $ req "x-spearmint-business-unit-id"
+    L buid ? gt sl $ raw_buid 0 $ raw_buid hdr $ req "x-business-unit-id"
     L db @2 connect "postgresql" env "DATABASE_URL"
     ? = $ db 0
         @1 deny_err > req
-        L p N DummyParam 1
-        . S $ p val 0 1
-        L rows @4 query $ db """
-            SELECT
-              (SELECT count(*)::int FROM "Ticket" WHERE "isComplete" = false) AS open,
-              (SELECT count(*)::int FROM "Ticket" WHERE "isComplete" = true) AS closed,
-              (SELECT count(*)::int FROM "Ticket" WHERE "isComplete" = false AND "userId" IS NULL) AS unassigned
-            WHERE :val = 1
-        """ "TicketMetrics" $ p
-        ? = $ rows 0
+        L vctx @3 resolve_staff_scope $ db $ cid $ buid
+        ? = $ vctx 0
             @1 deny_err > req
-            @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+            ? = sl $ vctx 0
+                @5 problem > req 404 "Not Found" "context_not_found" "Requested tenant or business unit context was not found."
+                L p N ScopeFilterParam 1
+                . S $ p cid 0 $ cid
+                . S $ p buid 0 $ buid
+                L rows @4 query $ db """
+                    WITH inp AS (
+                      SELECT NULLIF(trim(:cid::text), '') AS cid, NULLIF(trim(:buid::text), '') AS buid
+                    ),
+                    scoped AS (
+                      SELECT t."isComplete", t."userId"
+                      FROM "Ticket" t
+                      CROSS JOIN inp
+                      LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+                      WHERE (inp.buid IS NULL OR t."businessUnitId" = inp.buid)
+                        AND (inp.cid IS NULL OR COALESCE(t."clientId", b."clientId") = inp.cid)
+                    )
+                    SELECT
+                      (SELECT count(*)::int FROM scoped WHERE "isComplete" = false) AS open,
+                      (SELECT count(*)::int FROM scoped WHERE "isComplete" = true) AS closed,
+                      (SELECT count(*)::int FROM scoped WHERE "isComplete" = false AND "userId" IS NULL) AS unassigned
+                """ "TicketMetrics" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
+                    @4 reply > req 200 $ rh jpo $ rows 0
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
@@ -425,27 +545,43 @@ M "guard" "require_role:staff"
             L p N KeyBodyParam 1
             . S $ p id 0 $ tid
             . S $ p payload 0 $ bstr
-            L n @3 exec $ db """
-                WITH j AS (SELECT :payload::jsonb AS d)
-                UPDATE "Ticket" t SET
-                  "title" = CASE WHEN jsonb_exists(j.d, 'title') AND length(trim(COALESCE(j.d->>'title', ''))) > 0 THEN trim(j.d->>'title') ELSE t."title" END,
-                  "detail" = CASE WHEN jsonb_exists(j.d, 'detail') THEN j.d->>'detail' ELSE t."detail" END,
-                  "priority" = CASE WHEN jsonb_exists(j.d, 'priority') AND lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE t."priority" END,
-                  "isComplete" = CASE WHEN jsonb_exists(j.d, 'isComplete') THEN (j.d->>'isComplete')::boolean ELSE t."isComplete" END,
-                  "public" = CASE WHEN jsonb_exists(j.d, 'public') THEN (j.d->>'public')::boolean ELSE t."public" END,
-                  "userId" = CASE WHEN jsonb_exists(j.d, 'assignedToId') THEN NULLIF(trim(COALESCE(j.d->>'assignedToId', '')), '') ELSE t."userId" END,
-                  "updatedAt" = CURRENT_TIMESTAMP
-                FROM j
-                WHERE t."id" = :id
-            """ $ p
-            ? lt $ n 0
+            L upd @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d),
+                chk AS (
+                  SELECT CASE
+                    WHEN NOT EXISTS (SELECT 1 FROM "Ticket" WHERE "id" = :id) THEN 404
+                    WHEN jsonb_exists(j.d, 'title') AND length(trim(COALESCE(j.d->>'title', ''))) = 0 THEN 400
+                    WHEN jsonb_exists(j.d, 'priority') AND lower(COALESCE(j.d->>'priority', '')) NOT IN ('low', 'normal', 'high') THEN 400
+                    ELSE 200
+                  END AS code_num
+                  FROM j
+                ),
+                do_upd AS (
+                  UPDATE "Ticket" t SET
+                    "title" = CASE WHEN jsonb_exists(j.d, 'title') THEN trim(j.d->>'title') ELSE t."title" END,
+                    "detail" = CASE WHEN jsonb_exists(j.d, 'detail') THEN j.d->>'detail' ELSE t."detail" END,
+                    "priority" = CASE WHEN jsonb_exists(j.d, 'priority') THEN lower(j.d->>'priority') ELSE t."priority" END,
+                    "isComplete" = CASE WHEN jsonb_exists(j.d, 'isComplete') THEN (j.d->>'isComplete')::boolean ELSE t."isComplete" END,
+                    "public" = CASE WHEN jsonb_exists(j.d, 'public') THEN (j.d->>'public')::boolean ELSE t."public" END,
+                    "userId" = CASE WHEN jsonb_exists(j.d, 'assignedToId') THEN NULLIF(trim(COALESCE(j.d->>'assignedToId', '')), '') ELSE t."userId" END,
+                    "updatedAt" = CURRENT_TIMESTAMP
+                  FROM j, chk
+                  WHERE t."id" = :id AND chk.code_num = 200
+                  RETURNING t."id"
+                )
+                SELECT chk.code_num, COALESCE((SELECT "id" FROM do_upd), '') AS id FROM chk
+            """ "PortalCreateRow" $ p
+            ? = $ upd 0
                 @1 deny_err > req
-                ? = $ n 0
+                L st_code G $ upd code_num 0
+                ? = $ st_code 404
                     @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
-                    L full @2 query_staff_ticket $ db $ tid
-                    ? = $ full 0
-                        @1 deny_err > req
-                        @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
+                    ? = $ st_code 400
+                        @5 problem > req 400 "Bad Request" "invalid_ticket_update" "Invalid title or priority (must be low|normal|high)."
+                        L full @2 query_staff_ticket $ db $ tid
+                        ? = $ full 0
+                            @1 deny_err > req
+                            @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
 M "guard" "auth_user"
 M "guard" "require_role:admin"
@@ -517,30 +653,47 @@ M "guard" "require_role:staff"
             . S $ p payload 0 $ bstr
             L rows @4 query $ db """
                 WITH j AS (SELECT :payload::jsonb AS d),
-                t_ok AS (SELECT "id" FROM "Ticket" WHERE "id" = :tid),
+                chk AS (
+                  SELECT CASE
+                    WHEN NOT EXISTS (SELECT 1 FROM "Ticket" WHERE "id" = :tid) THEN 404
+                    WHEN length(trim(COALESCE(j.d->>'text', ''))) = 0 THEN 400
+                    ELSE 201
+                  END AS code_num
+                  FROM j
+                ),
                 ins AS (
                   INSERT INTO "Comment" ("id", "createdAt", "text", "public", "reply", "userId", "ticketId")
                   SELECT gen_random_uuid()::text, CURRENT_TIMESTAMP, trim(j.d->>'text'),
-                         COALESCE((j.d->>'public')::boolean, true), false, :uid, t_ok."id"
-                  FROM j, t_ok
-                  WHERE length(trim(COALESCE(j.d->>'text', ''))) > 0
+                         COALESCE((j.d->>'public')::boolean, true), false, :uid, :tid
+                  FROM j, chk
+                  WHERE chk.code_num = 201
                   RETURNING "id", "text", "public", "userId", "createdAt"
                 )
                 SELECT
-                  ins."id", ins."text", ins."public",
-                  COALESCE(ins."userId", '') AS "authorId",
-                  COALESCE(u."name", 'Support') AS "authorName",
-                  NULLIF(trim(j.d->>'externalMessageId'), '') AS "externalMessageId",
-                  NULLIF(trim(j.d->>'inReplyToMessageId'), '') AS "inReplyToMessageId",
-                  to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
-                FROM ins
-                LEFT JOIN "User" u ON u."id" = ins."userId", j
-            """ "AdminCommentDto" $ p
+                  chk.code_num,
+                  COALESCE((
+                    SELECT json_build_object(
+                      'id', ins."id",
+                      'text', ins."text",
+                      'public', ins."public",
+                      'authorId', COALESCE(ins."userId", ''),
+                      'authorName', COALESCE(u."name", 'Support'),
+                      'externalMessageId', NULLIF(trim(j.d->>'externalMessageId'), ''),
+                      'inReplyToMessageId', NULLIF(trim(j.d->>'inReplyToMessageId'), ''),
+                      'createdAt', to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )::text
+                    FROM ins LEFT JOIN "User" u ON u."id" = ins."userId", j
+                  ), '{}') AS payload
+                FROM chk
+            """ "StatusPayloadRow" $ p
             ? = $ rows 0
                 @1 deny_err > req
-                ? = sl $ rows 0
-                    @5 problem > req 404 "Not Found" "ticket_or_text_invalid" "Ticket not found or comment text missing."
-                    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+                L st_code G $ rows code_num 0
+                ? = $ st_code 404
+                    @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                    ? = $ st_code 400
+                        @5 problem > req 400 "Bad Request" "missing_text" "Comment text is required."
+                        @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
 
 M "guard" "auth_user"
 M "guard" "require_role:staff"
@@ -559,22 +712,47 @@ M "guard" "require_role:staff"
             . S $ p payload 0 $ bstr
             L rows @4 query $ db """
                 WITH j AS (SELECT :payload::jsonb AS d),
-                t_ok AS (SELECT "id", "clientId" FROM "Ticket" WHERE "id" = :tid)
-                INSERT INTO "TimeTracking" ("id", "createdAt", "updatedAt", "title", "time", "userId", "clientId", "ticketId")
-                SELECT gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                       COALESCE(NULLIF(trim(j.d->>'title'), ''), 'Work logged'),
-                       (j.d->>'minutes')::int, :uid, t_ok."clientId", t_ok."id"
-                FROM j, t_ok
-                WHERE (j.d->>'minutes') ~ '^[0-9]+$' AND (j.d->>'minutes')::int >= 1
-                RETURNING
-                  "id", "ticketId", "userId", "title", "time" AS minutes,
-                  to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
-            """ "TimeEntryDto" $ p
+                t_ok AS (SELECT "id", "clientId" FROM "Ticket" WHERE "id" = :tid),
+                chk AS (
+                  SELECT CASE
+                    WHEN NOT EXISTS (SELECT 1 FROM t_ok) THEN 404
+                    WHEN NOT ((j.d->>'minutes') ~ '^[0-9]+$' AND (j.d->>'minutes')::int >= 1) THEN 400
+                    ELSE 201
+                  END AS code_num
+                  FROM j
+                ),
+                ins AS (
+                  INSERT INTO "TimeTracking" ("id", "createdAt", "updatedAt", "title", "time", "userId", "clientId", "ticketId")
+                  SELECT gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                         COALESCE(NULLIF(trim(j.d->>'title'), ''), 'Work logged'),
+                         (j.d->>'minutes')::int, :uid, t_ok."clientId", t_ok."id"
+                  FROM j, t_ok, chk
+                  WHERE chk.code_num = 201
+                  RETURNING "id", "ticketId", "userId", "title", "time" AS minutes, "createdAt"
+                )
+                SELECT
+                  chk.code_num,
+                  COALESCE((
+                    SELECT json_build_object(
+                      'id', ins."id",
+                      'ticketId', ins."ticketId",
+                      'userId', ins."userId",
+                      'title', ins."title",
+                      'minutes', ins.minutes,
+                      'createdAt', to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )::text
+                    FROM ins
+                  ), '{}') AS payload
+                FROM chk
+            """ "StatusPayloadRow" $ p
             ? = $ rows 0
                 @1 deny_err > req
-                ? = sl $ rows 0
-                    @5 problem > req 400 "Bad Request" "invalid_time_entry" "Ticket not found or minutes must be >= 1."
-                    @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
+                L st_code G $ rows code_num 0
+                ? = $ st_code 404
+                    @5 problem > req 404 "Not Found" "ticket_not_found" "Ticket not found."
+                    ? = $ st_code 400
+                        @5 problem > req 400 "Bad Request" "invalid_minutes" "minutes must be an integer >= 1."
+                        @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
 
 // --- Portal Ticket Handlers (BU-scoped, public comments only, cross-tenant 404 / intra-tenant 403) ---
 
@@ -593,40 +771,68 @@ M "guard" "require_role:portal"
         . S $ p email 0 $ email
         . S $ p is_ext 0 $ is_ext
         . S $ p is_admin 0 $ is_admin
-        L rows @4 query $ db """
+        L vctx @4 query $ db """
+            WITH my_bus AS (
+              SELECT b."id" AS bu_id, b."name" AS bu_name, b."slug" AS bu_slug, c."id" AS cid, c."name" AS cname
+              FROM "UserBusinessUnit" ubu
+              JOIN "BusinessUnit" b ON b."id" = ubu."businessUnitId" AND b."active" = true
+              JOIN "Client" c ON c."id" = b."clientId" AND c."active" = true
+              WHERE ubu."userId" = :uid
+              ORDER BY c."name" ASC, b."name" ASC
+            )
             SELECT
-              t."id", t."Number" AS number, t."title", t."detail",
-              CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-              t."isComplete", t."public",
-              CASE WHEN b."id" IS NOT NULL
-                THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
-                ELSE null
-              END AS "businessUnit",
-              to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
-              to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-            FROM "Ticket" t
-            LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
-            LEFT JOIN "Client" c ON c."id" = b."clientId"
-            WHERE (:is_ext = 0 OR :is_admin = 1)
-               OR (t."businessUnitId" IS NOT NULL AND EXISTS (
-                    SELECT 1 FROM "UserBusinessUnit" ubu
-                    JOIN "BusinessUnit" ub ON ub."id" = ubu."businessUnitId"
-                    JOIN "Client" uc ON uc."id" = ub."clientId"
-                    WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
-                      AND ub."active" = true AND uc."active" = true
-                  ))
-               OR (lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
-                    SELECT 1 FROM "UserBusinessUnit" ubu
-                    JOIN "BusinessUnit" ub ON ub."id" = ubu."businessUnitId"
-                    JOIN "Client" uc ON uc."id" = ub."clientId"
-                    WHERE ubu."userId" = :uid AND ub."active" = true AND uc."active" = true
-                  ))
-            ORDER BY t."createdAt" DESC
-        """ "PortalTicketSummary" $ p
-        ? = $ rows 0
+              CASE WHEN (:is_ext = 0 OR :is_admin = 1) THEN 'estate' ELSE 'portal' END::text AS scope,
+              CASE
+                WHEN (:is_ext = 0 OR :is_admin = 1) THEN 'Estate-wide (All Tenants & BUs)'
+                WHEN (SELECT count(*) FROM my_bus) = 1 THEN (SELECT cname || ' / ' || bu_name || ' (' || bu_slug || ')' FROM my_bus LIMIT 1)
+                WHEN (SELECT count(*) FROM my_bus) > 1 THEN 'Portal BUs: ' || (SELECT string_agg(cname || ' / ' || bu_name, ', ') FROM my_bus)
+                ELSE 'Portal (No Active BU)'
+              END::text AS label,
+              CASE WHEN (:is_ext = 1 AND :is_admin = 0) AND (SELECT count(DISTINCT cid) FROM my_bus) = 1 THEN (SELECT cid FROM my_bus LIMIT 1) ELSE null END AS "clientId",
+              CASE WHEN (:is_ext = 1 AND :is_admin = 0) AND (SELECT count(DISTINCT cid) FROM my_bus) = 1 THEN (SELECT cname FROM my_bus LIMIT 1) ELSE null END AS "clientName",
+              CASE WHEN (:is_ext = 1 AND :is_admin = 0) AND (SELECT count(*) FROM my_bus) = 1 THEN (SELECT bu_id FROM my_bus LIMIT 1) ELSE null END AS "businessUnitId",
+              CASE WHEN (:is_ext = 1 AND :is_admin = 0) AND (SELECT count(*) FROM my_bus) = 1 THEN (SELECT bu_name FROM my_bus LIMIT 1) ELSE null END AS "businessUnitName",
+              CASE WHEN (:is_ext = 1 AND :is_admin = 0) AND (SELECT count(*) FROM my_bus) = 1 THEN (SELECT bu_slug FROM my_bus LIMIT 1) ELSE null END AS "businessUnitSlug"
+            WHERE lower(trim(:email)) = lower(trim(:email))
+        """ "ViewContextDto" $ p
+        ? = $ vctx 0
             @1 deny_err > req
-            L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
-            @4 reply > req 200 "Content-Type: application/json" $ body
+            L rows @4 query $ db """
+                SELECT
+                  t."id", t."Number" AS number, t."title", t."detail",
+                  CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+                  t."isComplete", t."public",
+                  CASE WHEN b."id" IS NOT NULL
+                    THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                    ELSE null
+                  END AS "businessUnit",
+                  to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+                  to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+                FROM "Ticket" t
+                LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+                LEFT JOIN "Client" c ON c."id" = b."clientId"
+                WHERE (:is_ext = 0 OR :is_admin = 1)
+                   OR (t."businessUnitId" IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM "UserBusinessUnit" ubu
+                        JOIN "BusinessUnit" ub ON ub."id" = ubu."businessUnitId"
+                        JOIN "Client" uc ON uc."id" = ub."clientId"
+                        WHERE ubu."userId" = :uid AND ubu."businessUnitId" = t."businessUnitId"
+                          AND ub."active" = true AND uc."active" = true
+                      ))
+                   OR (t."businessUnitId" IS NULL AND lower(trim(COALESCE(t."email", ''))) = lower(trim(:email)) AND EXISTS (
+                        SELECT 1 FROM "UserBusinessUnit" ubu
+                        JOIN "BusinessUnit" ub ON ub."id" = ubu."businessUnitId"
+                        JOIN "Client" uc ON uc."id" = ub."clientId"
+                        WHERE ubu."userId" = :uid AND ub."active" = true AND uc."active" = true
+                          AND (t."clientId" IS NULL OR t."clientId" = uc."id")
+                      ))
+                ORDER BY t."createdAt" DESC
+            """ "PortalTicketSummary" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
+                L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+                @4 reply > req 200 $ rh $ body
 
 M "guard" "auth_user"
 M "guard" "require_role:portal"
@@ -763,6 +969,9 @@ M "guard" "require_role:portal"
                                 @5 problem > req 400 "Bad Request" "missing_text" "Comment text is required."
                                 @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
+: h_public_method_not_allowed:int req:handle
+    @4 reply > req 405 "Content-Type: application/problem+json\nAllow: GET" """{"type":"https://spearmint.barefootcoders.com/errors/method_not_allowed","title":"Method Not Allowed","status":405,"detail":"Anonymous ticket creation is not permitted; sign in to create a ticket.","code":"method_not_allowed"}"""
+
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in tickets domain."
 
@@ -770,7 +979,7 @@ M "guard" "require_role:portal"
     .
         @1 set_guard_deny deny_err
         .
-            rt env "TICKETS_PORT" 21
+            rt env "TICKETS_PORT" 22
                 "GET" "/livez" h_livez
                 "GET" "/readyz" h_readyz
                 "GET" "/healthz" h_shallow
@@ -779,6 +988,7 @@ M "guard" "require_role:portal"
                 "GET" "/api/v2/tickets/metrics" h_metrics
                 "GET" "/api/v2/tickets/by-message/:mid" h_by_message
                 "GET" "/api/v2/tickets/public" h_list_public_tickets
+                "POST" "/api/v2/tickets/public" h_public_method_not_allowed
                 "GET" "/api/v2/tickets/public/:tid" h_get_public_ticket
                 "GET" "/api/v2/tickets/portal" h_list_portal_tickets
                 "POST" "/api/v2/tickets/portal" h_create_portal_ticket

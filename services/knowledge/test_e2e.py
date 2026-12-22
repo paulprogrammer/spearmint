@@ -24,7 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.3")
+IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.6")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "kb-iap-ec-1"
@@ -153,6 +153,7 @@ CREATE TABLE "CustomDomain" (
   "id" TEXT PRIMARY KEY,
   "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
   "hostname" TEXT NOT NULL UNIQUE,
+  "surface" TEXT NOT NULL DEFAULT 'both',
   "status" "DomainStatus" NOT NULL DEFAULT 'pending_verification'
 );
 CREATE TABLE "knowledgeBase" (

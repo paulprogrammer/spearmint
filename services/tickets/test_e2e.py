@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.4")
+IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.7")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "tickets-iap-ec-1"
@@ -204,6 +204,7 @@ CREATE TABLE "CustomDomain" (
   "id" TEXT PRIMARY KEY,
   "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
   "hostname" TEXT NOT NULL UNIQUE,
+  "surface" TEXT NOT NULL DEFAULT 'both',
   "status" "DomainStatus" NOT NULL DEFAULT 'pending_verification'
 );
 CREATE TABLE "Ticket" (
@@ -500,10 +501,10 @@ class TicketsServiceE2ETests(unittest.TestCase):
         acme_hdr = {"X-Forwarded-Host": "support.acme.com"}
         beta_hdr = {"X-Forwarded-Host": "help.beta.io"}
 
-        # Fail-closed: unmapped or pending host -> 404; anonymous POST -> 404 (account required to create)
+        # Fail-closed: unmapped or pending host -> 404; anonymous POST -> 405 Method Not Allowed (account required to create)
         self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public")[0], 404)
         self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public", headers={"X-Forwarded-Host": "pending.acme.com"})[0], 404)
-        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public", method="POST", headers={**acme_hdr, "Content-Type": "application/json"}, data=b'{"title":"anon"}')[0], 404)
+        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public", method="POST", headers={**acme_hdr, "Content-Type": "application/json"}, data=b'{"title":"anon"}')[0], 405)
 
         # Staff creates a PRIVATE ticket (default public=false) for Acme with requesterEmail PII
         st, _, body = http_req(

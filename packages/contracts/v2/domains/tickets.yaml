@@ -116,6 +116,8 @@ paths:
           $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
         "403":
           $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
 
   /metrics:
     get:
@@ -402,6 +404,19 @@ paths:
                 $ref: "#/components/schemas/PublicTicketListResponse"
         "404":
           $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+    post:
+      operationId: disallowPublicTicketCreate
+      summary: Anonymous ticket creation is disallowed (always returns 405 Method Not Allowed)
+      x-access: public
+      tags:
+        - public-tickets
+      responses:
+        "405":
+          description: Method Not Allowed (Allow: GET)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "../common/problem-details.yaml#/components/schemas/ProblemDetails"
 
   /public/{ticketId}:
     get:
@@ -489,6 +504,8 @@ paths:
           $ref: "../common/problem-details.yaml#/components/responses/Unauthorized"
         "403":
           $ref: "../common/problem-details.yaml#/components/responses/Forbidden"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
 
   /portal/{ticketId}:
     get:
@@ -688,6 +705,44 @@ components:
           type: string
           format: date-time
 
+    TicketViewContext:
+      type: object
+      additionalProperties: false
+      required:
+        - scope
+        - label
+      properties:
+        scope:
+          type: string
+          enum:
+            - estate
+            - tenant
+            - business_unit
+            - portal
+            - public_tenant
+        label:
+          type: string
+        clientId:
+          type:
+            - string
+            - "null"
+        clientName:
+          type:
+            - string
+            - "null"
+        businessUnitId:
+          type:
+            - string
+            - "null"
+        businessUnitName:
+          type:
+            - string
+            - "null"
+        businessUnitSlug:
+          type:
+            - string
+            - "null"
+
     PublicTicketListResponse:
       type: object
       additionalProperties: false
@@ -699,6 +754,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PublicTicket"
+        viewContext:
+          $ref: "#/components/schemas/TicketViewContext"
         pageInfo:
           $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
 
@@ -829,6 +886,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/StaffTicket"
+        viewContext:
+          $ref: "#/components/schemas/TicketViewContext"
         pageInfo:
           $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
 
@@ -843,6 +902,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PortalTicket"
+        viewContext:
+          $ref: "#/components/schemas/TicketViewContext"
         pageInfo:
           $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
 
