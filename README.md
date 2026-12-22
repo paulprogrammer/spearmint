@@ -21,6 +21,7 @@ Spearmint is a multi-tenant ticket management system, knowledge base, and suppor
 | **0.3.0 – 0.3.1** | Business Unit Multi-Tenancy & Health Probes | Implemented `Client (1) <- (*) BusinessUnit (*) <-> (*) User` fail-closed tenancy with Authentik `bu:<slug>` reconciliation and tripartite `/livez`, `/readyz`, `/healthz` (`/shallow`, `/deep`) probes. |
 | **0.4.0 – 0.4.4** | Vite 6 Migration & Immutable Runtime Config | Replaced Next.js with Vite 6 + React Router v7 (~3s builds, `nginx:alpine-slim` image). Served environment config via `/runtime-config.js` at container startup instead of baking URLs at build time. |
 | **0.5.0 – 0.5.7** | Contract-First `/api/v2` Microservices | Decomposed the backend into 7 bounded-domain `llmlang` services (`identity`, `tenancy`, `tickets`, `storage`, `knowledge`, `integrations`, `admin`) backed by strict OpenAPI 3.1.0 contracts in `packages/contracts`. |
+| **0.6.1** | Shared v2 Service Common Module & pnpm 12 | Extracted shared `auth_user`, `require_role`, `ProblemDetails`, and health probes into `services/common/spearmint_common.llm` across all 7 microservices (-775 net lines); aligned cross-service E2E with Prisma migrations; upgraded `pnpm` to `12.30.1`. |
 | **0.6.0** | Frontend Hardening, HttpOnly BFF & Portable E2E | Moved browser auth to HttpOnly `session` cookies translated to upstream Bearer headers by Nginx; consolidated `localStorage` into `usePersistedState` + `FeatureFlagsProvider`; broke down `TicketDetails`; purged 17 dead files, Turborepo/Next.js leftovers, and unused deps; added ESLint guardrails, OpenAPI TS codegen, Vitest + Testing Library, containerized Playwright E2E, and GitHub Actions CI. |
 
 ---
@@ -88,7 +89,7 @@ pnpm --filter client build
 
 ```bash
 # Build immutable client image
-podman build -f apps/client/Dockerfile -t localhost/spearmint-client:0.6.0 .
+podman build -f apps/client/Dockerfile -t localhost/spearmint-client:0.6.1 .
 
 # Build portable Playwright E2E runner image
 podman build -f apps/client/e2e/Dockerfile -t localhost/spearmint-playwright:0.1.0 apps/client/e2e
