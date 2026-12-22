@@ -3,9 +3,12 @@
   "name": "spearmint",
   "version": "0.3.1",
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev --parallel",
-    "lint": "turbo run lint",
+    "dev": "pnpm --filter client dev",
+    "build": "pnpm --filter client build",
+    "lint": "pnpm --filter client lint",
+    "typecheck": "pnpm --filter client typecheck",
+    "test": "pnpm --filter client test",
+    "validate": "pnpm -r --if-present validate",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
   },
   "workspaces": [
@@ -19,7 +22,6 @@
     }
   },
   "devDependencies": {
-    "prettier": "^3.7.4",
-    "turbo": "^2.7.2"
+    "prettier": "^3.7.4"
   }
 }
