@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/paulprogrammer/spearmint/actions/workflows/ci.yml/badge.svg)](https://github.com/paulprogrammer/spearmint/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/release-v0.6.3-0f766e?style=flat-square)](https://github.com/paulprogrammer/spearmint/releases/tag/v0.6.3)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License: AGPLv3](https://img.shields.io/badge/license-AGPLv3-blue?style=flat-square)](LICENSE)
 [![llmlang Adopted](https://img.shields.io/badge/llmlang-v1.1.1%20adopted-14b8a6?style=flat-square&logo=llvm&logoColor=white)](https://github.com/paulprogrammer/llmlang)
 [![Backend 100% llmlang](https://img.shields.io/badge/backend-100%25%20llmlang%20(7%20services)-0d9488?style=flat-square)](https://github.com/paulprogrammer/llmlang)
 [![FROM scratch](https://img.shields.io/badge/containers-FROM%20scratch%20(~13MB)-0f766e?style=flat-square)]()
