@@ -1,4 +1,5 @@
 import Link from "~lib/router";
+import { APP_META } from "~lib/app-meta";
 import { useRouter } from "~lib/router";
 
 import { AccountDropdown } from "../components/AccountDropdown";
@@ -114,10 +115,10 @@ export default function PortalLayout({ children }: any) {
               <footer className="border-t bg-background px-4 py-3 text-xs text-muted-foreground">
                 <span>Source available at </span>
                 <Link
-                  href="https://github.com/paulprogrammer/spearmint"
+                  href={APP_META.repoUrl}
                   className="underline underline-offset-4 hover:text-foreground"
                 >
-                  github.com/paulprogrammer/spearmint
+                  {APP_META.repoLabel}
                 </Link>
               </footer>
             </div>

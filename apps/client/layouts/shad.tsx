@@ -1,3 +1,4 @@
+import { APP_META } from "~lib/app-meta";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
 
@@ -48,9 +49,9 @@ export default function ShadLayout({ children }: any) {
                   <SidebarTrigger title="[" className="text-muted-foreground" />
                   <div className="hidden w-full items-center justify-start space-x-6 sm:flex">
                     {user.isAdmin && (
-                      <Link href="https://github.com/paulprogrammer/spearmint/releases">
+                      <Link href={APP_META.releasesUrl}>
                         <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                          Version {process.env.NEXT_PUBLIC_APP_VERSION}
+                          Version {APP_META.version}
                         </span>
                       </Link>
                     )}
@@ -87,7 +88,7 @@ export default function ShadLayout({ children }: any) {
 
                     {user.isAdmin && (
                       <Link
-                        href="https://github.com/paulprogrammer/spearmint/discussions"
+                        href={APP_META.discussionsUrl}
                         target="_blank"
                         className="hover:cursor-pointer"
                       >

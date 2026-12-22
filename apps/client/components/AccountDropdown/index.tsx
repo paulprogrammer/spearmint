@@ -31,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "@/shadcn/ui/dropdown-menu";
 import { useUser } from "../../store/session";
+import { APP_META } from "~lib/app-meta";
 import { useRouter } from "~lib/router";
 import { logoutSession } from "~lib/v2-api";
 
@@ -38,8 +39,8 @@ export function AccountDropdown() {
   const { user } = useUser();
 
   const router = useRouter();
-  const githubRepoUrl = "https://github.com/paulprogrammer/spearmint";
-  const supportUrl = "https://github.com/paulprogrammer/spearmint/issues";
+  const githubRepoUrl = APP_META.repoUrl;
+  const supportUrl = APP_META.supportUrl;
 
   async function logout() {
     await logoutSession();

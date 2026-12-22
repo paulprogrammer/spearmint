@@ -1,3 +1,4 @@
+import { APP_META } from "~lib/app-meta";
 import Link from "~lib/router";
 import { useEffect, useState } from "react";
 
@@ -89,9 +90,9 @@ export default function Home() {
       <div className="w-full xl:w-[70%] max-w-5xl">
         <div className="block sm:hidden mb-4">
           {user.isAdmin && (
-            <Link href="https://github.com/paulprogrammer/spearmint/releases">
+            <Link href={APP_META.releasesUrl}>
               <span className="inline-flex items-center rounded-md bg-green-700/10 px-3 py-2 text-xs font-medium text-green-600 ring-1 ring-inset ring-green-500/20">
-                Version {process.env.NEXT_PUBLIC_APP_VERSION}
+                Version {APP_META.version}
               </span>
             </Link>
           )}

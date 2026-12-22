@@ -1,3 +1,5 @@
+import { APP_META } from "~lib/app-meta";
+
 export default function BlankPage() {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 py-10 sm:px-6 lg:px-8">
@@ -11,7 +13,7 @@ export default function BlankPage() {
               Admin Console
             </p>
             <h1 className="text-3xl font-semibold text-foreground">
-              Welcome to Spearmint
+              Welcome to {APP_META.name}
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
               Manage teams, tickets, and settings while keeping the support

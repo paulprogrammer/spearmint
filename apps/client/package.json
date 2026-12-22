@@ -1,7 +1,19 @@
 {
   "name": "client",
+  "displayName": "Spearmint",
   "version": "0.5.8",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/paulprogrammer/spearmint"
+  },
+  "bugs": {
+    "url": "https://github.com/paulprogrammer/spearmint/issues"
+  },
+  "links": {
+    "releases": "https://github.com/paulprogrammer/spearmint/releases",
+    "discussions": "https://github.com/paulprogrammer/spearmint/discussions"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
