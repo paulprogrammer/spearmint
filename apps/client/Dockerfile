@@ -1,11 +1,11 @@
-# Multi-stage Vite SPA build -> nginx:alpine-slim for Pepperminto Client
+# Multi-stage Vite SPA build -> nginx:alpine-slim for Spearmint Client
 # Targets:
 #   deps   : cacheable dependency builder image (rebuild only when package.json / pnpm-lock.yaml change)
 #   runner : minimal nginx:alpine-slim serving prebuilt Vite static assets
 #
 # Inner-loop / CI reuse:
-#   podman build --platform linux/amd64 -f apps/client/Dockerfile --target deps -t <reg>/pepperminto-client-builder:latest .
-#   podman build --platform linux/amd64 -f apps/client/Dockerfile --build-arg BUILDER_IMAGE=<reg>/pepperminto-client-builder:latest -t <reg>/pepperminto-client:<tag> .
+#   podman build --platform linux/amd64 -f apps/client/Dockerfile --target deps -t <reg>/spearmint-client-builder:latest .
+#   podman build --platform linux/amd64 -f apps/client/Dockerfile --build-arg BUILDER_IMAGE=<reg>/spearmint-client-builder:latest -t <reg>/spearmint-client:<tag> .
 
 ARG BUILDER_IMAGE=deps
 

@@ -3,8 +3,8 @@
 
 Spins up:
   - PostgreSQL 17
-  - Prisma migrations (pepperminto-migrate)
-  - Spearmint API (pepperminto-api)
+  - Prisma migrations (spearmint-migrate)
+  - Spearmint v2 microservices (identity, tenancy, tickets, storage, knowledge, integrations, admin)
   - TWO instances of the SAME immutable `localhost/spearmint-client:0.4.4` image with
     different runtime environment configurations (no rebuild between environments):
       * Client A (staging-like): BASE_URL=https://staging.spearmint.example,

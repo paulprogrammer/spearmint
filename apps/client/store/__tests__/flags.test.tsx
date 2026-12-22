@@ -12,7 +12,7 @@ describe("FeatureFlagsProvider", () => {
     expect(() => renderHook(() => useFlags())).toThrow(/FeatureFlagsProvider/);
   });
 
-  it("toggles flags and persists sanitized state under pepperminto:v1:flags", () => {
+  it("toggles flags and persists sanitized state under spearmint:v1:flags", () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <FeatureFlagsProvider>{children}</FeatureFlagsProvider>
     );
@@ -25,7 +25,7 @@ describe("FeatureFlagsProvider", () => {
     });
 
     expect(result.current.isEnabled("ticket_enter_to_send")).toBe(true);
-    const stored = JSON.parse(window.localStorage.getItem("pepperminto:v1:flags") || "{}");
+    const stored = JSON.parse(window.localStorage.getItem("spearmint:v1:flags") || "{}");
     expect(stored.ticket_enter_to_send).toBe(true);
   });
 });

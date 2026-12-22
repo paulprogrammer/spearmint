@@ -38,10 +38,8 @@ export function AccountDropdown() {
   const { user } = useUser();
 
   const router = useRouter();
-  const githubRepoUrl = "https://github.com/DelilahSaturn/pepperminto";
-  const supportUrl = user?.external_user
-    ? "https://github.com/DelilahSaturn/pepperminto/issues"
-    : "https://github.com/DelilahSaturn/pepperminto/issues";
+  const githubRepoUrl = "https://github.com/paulprogrammer/spearmint";
+  const supportUrl = "https://github.com/paulprogrammer/spearmint/issues";
 
   async function logout() {
     await logoutSession();

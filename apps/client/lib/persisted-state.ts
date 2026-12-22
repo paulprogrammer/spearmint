@@ -1,6 +1,6 @@
 import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 
-const NAMESPACE = "pepperminto:v1:";
+const NAMESPACE = "spearmint:v1:";
 
 function readStorage<T>(key: string): T | undefined {
   if (typeof window === "undefined") return undefined;
