@@ -10,6 +10,7 @@ import {
 import { toast } from "@/shadcn/hooks/use-toast";
 import { Link2 } from "lucide-react";
 import { useRouter } from "~lib/router";
+import { getKnowledgeBaseUrl } from "~lib/runtime-config";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
@@ -106,9 +107,7 @@ function getPreview(content: string) {
 }
 
 export default function KnowledgeBaseIndex({
-  kbBaseUrl = process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL ||
-    process.env.KNOWLEDGE_BASE_URL ||
-    "",
+  kbBaseUrl = getKnowledgeBaseUrl(),
 }: {
   kbBaseUrl?: string;
 }) {

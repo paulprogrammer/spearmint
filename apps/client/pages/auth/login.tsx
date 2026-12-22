@@ -6,6 +6,7 @@ import { Label } from "@/shadcn/ui/label";
 import { setCookie } from "cookies-next";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
+import { getHelpCenterUrl } from "~lib/runtime-config";
 import { useEffect, useState } from "react";
 
 export default function Login({}) {
@@ -321,7 +322,7 @@ export default function Login({}) {
             Built by Barefoot Coders
           </span>
           
-          <a  href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
+          <a href={getHelpCenterUrl("/knowledge-base")}
             target="_blank"
             className="text-foreground"
           >

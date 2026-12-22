@@ -5,6 +5,7 @@ import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
+import { getBaseUrl, getHelpCenterUrl } from "~lib/runtime-config";
 import { useState } from "react";
 
 export default function Login({}) {
@@ -42,7 +43,7 @@ export default function Login({}) {
   return (
     <div className="min-h-screen bg-background flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <a target="_blank" href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
+        <a target="_blank" href={getBaseUrl("/")}>
           <img
             className="mx-auto h-36 w-auto"
             src="/login.svg"
@@ -110,7 +111,7 @@ export default function Login({}) {
             Built by Barefoot Coders
           </span>
           <a
-            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
+            href={getHelpCenterUrl("/knowledge-base")}
             target="_blank"
             className="text-foreground"
           >

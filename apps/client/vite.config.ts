@@ -36,16 +36,6 @@ export default defineConfig(({ mode }) => ({
       mode === "production" ? "production" : "development"
     ),
     "process.env.NEXT_PUBLIC_APP_VERSION": JSON.stringify(pkg.version),
-    "process.env.BASE_URL": JSON.stringify(process.env.BASE_URL || ""),
-    "process.env.DASHBOARD_URL": JSON.stringify(
-      process.env.DASHBOARD_URL || ""
-    ),
-    "process.env.KNOWLEDGE_BASE_URL": JSON.stringify(
-      process.env.KNOWLEDGE_BASE_URL || ""
-    ),
-    "process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL": JSON.stringify(
-      process.env.KNOWLEDGE_BASE_URL || ""
-    ),
   },
   optimizeDeps: {
     esbuildOptions: {

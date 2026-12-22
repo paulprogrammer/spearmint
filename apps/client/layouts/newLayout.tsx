@@ -12,6 +12,7 @@ import { Button } from "@radix-ui/themes";
 import useTranslation from "~lib/i18n";
 import Link from "~lib/router";
 import { useRouter } from "~lib/router";
+import { getBaseUrl } from "~lib/runtime-config";
 import { Fragment, useEffect, useState } from "react";
 
 import { AccountDropdown } from "../components/AccountDropdown";
@@ -193,7 +194,7 @@ export default function NewLayout({ children }: any) {
                   {/* Sidebar component, swap this element with another sidebar if you like */}
                   <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-background px-6 pb-4">
                     <div className="flex align-middle flex-row h-14 items-center border-b-[1px]">
-                      <Link href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
+                      <Link href={getBaseUrl("/")}>
                         <span className="text-3xl ml-2 text-green-500  hover:text-green-600 font-bold ">
                           Spearmint
                         </span>
@@ -319,7 +320,7 @@ export default function NewLayout({ children }: any) {
           {/* Sidebar component, swap this element with another sidebar if you like */}
           <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-background pb-4">
             <div className="flex align-middle flex-row h-14 items-center border-b-[1px] px-6">
-              <Link href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"} target="_blank">
+              <Link href={getBaseUrl("/")} target="_blank">
                 <span className="text-3xl ml-2 text-green-500 hover:text-green-600 font-bold">
                   Spearmint
                 </span>

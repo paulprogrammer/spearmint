@@ -1,6 +1,7 @@
 import { getCookie } from "cookies-next";
 import { useMemo, useState } from "react";
 import { useRouter } from "~lib/router";
+import { getKnowledgeBaseUrl } from "~lib/runtime-config";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/shadcn/ui/button";
 import { Checkbox } from "@/shadcn/ui/checkbox";
@@ -35,9 +36,7 @@ function slugify(value: string) {
 }
 
 export default function KnowledgeBaseAdmin({
-  kbBaseUrl = process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL ||
-    process.env.KNOWLEDGE_BASE_URL ||
-    "",
+  kbBaseUrl = getKnowledgeBaseUrl(),
 }: {
   kbBaseUrl?: string;
 }) {

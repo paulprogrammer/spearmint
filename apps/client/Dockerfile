@@ -22,15 +22,6 @@ FROM ${BUILDER_IMAGE} AS build
 WORKDIR /app
 COPY apps/client ./apps/client
 
-ARG BASE_URL
-ENV BASE_URL=$BASE_URL
-
-ARG DASHBOARD_URL
-ENV DASHBOARD_URL=$DASHBOARD_URL
-
-ARG KNOWLEDGE_BASE_URL
-ENV KNOWLEDGE_BASE_URL=$KNOWLEDGE_BASE_URL
-
 RUN pnpm --filter client build
 
 #
@@ -39,8 +30,13 @@ RUN pnpm --filter client build
 FROM nginx:alpine-slim AS runner
 ENV API_UPSTREAM=pepperminto-api:3001
 ENV NGINX_ENVSUBST_FILTER=API_UPSTREAM
+ENV BASE_URL=""
+ENV DASHBOARD_URL=""
+ENV KNOWLEDGE_BASE_URL=""
+ENV API_BASE_URL=""
 
 COPY apps/client/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --chmod=0755 apps/client/40-runtime-config.sh /docker-entrypoint.d/40-runtime-config.sh
 COPY --from=build /app/apps/client/dist /usr/share/nginx/html
 
 EXPOSE 3000

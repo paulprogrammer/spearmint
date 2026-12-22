@@ -1,4 +1,5 @@
 import { classNames } from "@/shadcn/lib/utils";
+import { getBaseUrl } from "~lib/runtime-config";
 import { SidebarProvider } from "@/shadcn/ui/sidebar";
 import { Dialog, Transition } from "@headlessui/react";
 import {
@@ -164,7 +165,7 @@ export default function AdminLayout({ children }: any) {
                     <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-background px-6 pb-4 text-foreground">
                       <div className="flex align-middle flex-row h-14 items-center border-b-[1px]">
                         {/* <img className="h-8 w-auto" src="/logo.svg" alt="Workflow" /> */}
-                          <Link href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
+                          <Link href={getBaseUrl("/")}>
                           <span className="text-3xl ml-2 hover:text-primary font-bold text-foreground">
                             Spearmint
                           </span>
@@ -215,7 +216,7 @@ export default function AdminLayout({ children }: any) {
             <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-background pb-4 text-foreground">
               <div className="flex align-middle flex-row h-14 items-center border-b px-6">
                 {/* <img className="h-8 w-auto" src="/logo.svg" alt="Workflow" /> */}
-                  <Link href={process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}>
+                  <Link href={getBaseUrl("/")}>
                   <span className="text-3xl ml-2 hover:text-primary font-bold text-foreground">
                     Spearmint
                   </span>

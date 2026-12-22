@@ -1,4 +1,5 @@
 import dynamic from "~lib/dynamic";
+import { getKnowledgeBaseUrl } from "~lib/runtime-config";
 
 import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
@@ -11,9 +12,7 @@ const Editor = dynamic<{ kbBaseUrl?: string }>(
 );
 
 export default function KnowledgeBaseArticle({
-  kbBaseUrl = process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_URL ||
-    process.env.KNOWLEDGE_BASE_URL ||
-    "",
+  kbBaseUrl = getKnowledgeBaseUrl(),
 }: {
   kbBaseUrl?: string;
 }) {

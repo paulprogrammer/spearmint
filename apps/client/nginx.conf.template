@@ -49,6 +49,13 @@ server {
         client_max_body_size 50m;
     }
 
+    # Runtime configuration rendered at container startup from environment variables
+    location = /runtime-config.js {
+        alias /tmp/runtime-config.js;
+        default_type application/javascript;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
     # Immutable Vite hashed assets
     location /assets/ {
         expires 1y;

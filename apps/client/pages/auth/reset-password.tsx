@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shadcn/ui/card";
 import { Input } from "@/shadcn/ui/input";
 import { Label } from "@/shadcn/ui/label";
 import { useRouter } from "~lib/router";
+import { getHelpCenterUrl } from "~lib/runtime-config";
 import { useState } from "react";
 
 export default function Login({}) {
@@ -159,7 +160,7 @@ export default function Login({}) {
             Built by Barefoot Coders
           </span>
           <a
-            href={process.env.KNOWLEDGE_BASE_URL ?? process.env.BASE_URL ?? "https://tickets.barefootcoders.com"}
+            href={getHelpCenterUrl("/knowledge-base")}
             target="_blank"
             className="text-foreground"
           >
