@@ -19,6 +19,16 @@ type Status = {
   icon: LucideIcon;
 };
 
+interface ComboProps<T = any> {
+  value: T[];
+  update: (option: T | null) => void;
+  defaultName: string;
+  hideInitial?: boolean;
+  showIcon?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+}
+
 export function UserCombo({
   value,
   update,
@@ -27,7 +37,7 @@ export function UserCombo({
   showIcon,
   disabled,
   placeholder,
-}) {
+}: ComboProps) {
   const [open, setOpen] = React.useState(false);
   const [selectedStatus, setSelectedStatus] = React.useState<any | null>(null);
 
@@ -129,7 +139,7 @@ export function IconCombo({
   defaultName,
   hideInitial,
   disabled,
-}) {
+}: ComboProps) {
   const [open, setOpen] = React.useState(false);
   const [selectedStatus, setSelectedStatus] = React.useState<any | null>(null);
   const defaultStatus = value.find((k) => k.value === defaultName);
@@ -226,7 +236,7 @@ export function ClientCombo({
   hideInitial,
   showIcon,
   disabled,
-}) {
+}: ComboProps) {
   const [open, setOpen] = React.useState(false);
   const [selectedStatus, setSelectedStatus] = React.useState<any | null>(null);
   const items = Array.isArray(value) ? value : [];
