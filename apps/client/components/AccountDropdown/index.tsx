@@ -32,7 +32,8 @@ import {
 } from "@/shadcn/ui/dropdown-menu";
 import { useUser } from "../../store/session";
 import { useRouter } from "~lib/router";
-import { deleteCookie, getCookie } from "cookies-next";
+import { deleteCookie } from "cookies-next";
+import { v2Json } from "~lib/v2-api";
 
 export function AccountDropdown() {
   const { user } = useUser();
@@ -44,16 +45,10 @@ export function AccountDropdown() {
     : "https://github.com/DelilahSaturn/pepperminto/issues";
 
   async function logout() {
-    const res = await fetch(`/api/v1/auth/user/${user.id}/logout`, {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${getCookie("session")}`,
-      },
-    }).then((res) => res.json());
-
-    if (res.success) {
-      deleteCookie("session");
+    try {
+      await v2Json(`/api/v2/identity/auth/logout`, { method: "POST" });
+    } finally {
+      deleteCookie("session", { path: "/" });
       location.reload();
     }
   }

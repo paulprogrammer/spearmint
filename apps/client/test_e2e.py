@@ -41,16 +41,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.9")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.5.0")
+IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.2")
 TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
 STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
 TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.2")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
 INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
-API_IMAGE = os.environ.get(
-    "API_IMAGE",
-    "us-central1-docker.pkg.dev/bfc-sbx-pcw-g-adcf-0e2b/bfc-apps/pepperminto-api:0.3.1",
-)
 MIGRATE_IMAGE = os.environ.get(
     "MIGRATE_IMAGE",
     "us-central1-docker.pkg.dev/bfc-sbx-pcw-g-adcf-0e2b/bfc-apps/pepperminto-migrate:0.3.1",
@@ -369,139 +366,78 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 text=True,
             )
 
-            # 3. Start Spearmint API (Fastify v1 on port 3001)
-            cls.api_name = f"{cls.net_name}-api"
-            cls.api_port = free_port()
-            cls.api_cid = subprocess.check_output(
+            # 3. Start ALL SIX v2 llmlang v1.1.1 microservices (zero v1 Node.js API!)
+            common_v2_env = [
+                "--network", cls.net_name,
+                "--add-host=host.containers.internal:host-gateway",
+                "-e", f"DATABASE_URL={cls.db_url}",
+                "-e", f"IAP_AUDIENCE={IAP_AUD}",
+                "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
+                "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
+                "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
+                "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+            ]
+
+            cls.id_name = f"{cls.net_name}-identity"
+            cls.id_cid = subprocess.check_output(
                 [
                     "podman", "run", "-d", "--rm",
-                    "--network", cls.net_name,
-                    "--name", cls.api_name,
-                    "-p", f"127.0.0.1:{cls.api_port}:3001",
-                    "--tmpfs", "/app/uploads:rw,noexec,nosuid,mode=1777,size=32m",
-                    "-e", f"DATABASE_URL={cls.db_url}",
-                    "-e", f"SECRET={cls.jwt_secret}",
+                    "--name", cls.id_name,
+                    *common_v2_env,
+                    "-e", "IDENTITY_PORT=3004",
+                    "-e", "IAP_ENABLED=true",
+                    "-e", "IAP_ALLOWED_DOMAINS=barefootcoders.com,admin.com",
+                    "-e", "OIDC_ENABLED=true",
                     "-e", "LOCAL_LOGIN_ENABLED=true",
-                    "-e", "SKIP_STARTUP_MIGRATIONS=true",
-                    "-e", "NODE_ENV=production",
-                    API_IMAGE,
+                    IDENTITY_IMAGE,
                 ],
                 text=True,
             ).strip()
-            cls.containers.append(cls.api_cid)
-            wait_http_200(f"http://127.0.0.1:{cls.api_port}/readyz", timeout=15.0)
+            cls.containers.append(cls.id_cid)
 
-            # 3b. Start v2 Knowledge microservice (llmlang v1.1.1)
             cls.kb_name = f"{cls.net_name}-knowledge"
             cls.kb_cid = subprocess.check_output(
-                [
-                    "podman", "run", "-d", "--rm",
-                    "--network", cls.net_name,
-                    "--name", cls.kb_name,
-                    "--add-host=host.containers.internal:host-gateway",
-                    "-e", "KNOWLEDGE_PORT=3006",
-                    "-e", f"DATABASE_URL={cls.db_url}",
-                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
-                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
-                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
-                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
-                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
-                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
-                    KNOWLEDGE_IMAGE,
-                ],
+                ["podman", "run", "-d", "--rm", "--name", cls.kb_name, *common_v2_env, "-e", "KNOWLEDGE_PORT=3006", KNOWLEDGE_IMAGE],
                 text=True,
             ).strip()
             cls.containers.append(cls.kb_cid)
 
-            # 3c. Start v2 Integrations microservice (llmlang v1.1.1)
             cls.int_name = f"{cls.net_name}-integrations"
             cls.int_cid = subprocess.check_output(
-                [
-                    "podman", "run", "-d", "--rm",
-                    "--network", cls.net_name,
-                    "--name", cls.int_name,
-                    "--add-host=host.containers.internal:host-gateway",
-                    "-e", "INTEGRATIONS_PORT=3007",
-                    "-e", f"DATABASE_URL={cls.db_url}",
-                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
-                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
-                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
-                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
-                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
-                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
-                    INTEGRATIONS_IMAGE,
-                ],
+                ["podman", "run", "-d", "--rm", "--name", cls.int_name, *common_v2_env, "-e", "INTEGRATIONS_PORT=3007", INTEGRATIONS_IMAGE],
                 text=True,
             ).strip()
             cls.containers.append(cls.int_cid)
 
-            # 3d. Start v2 Tenancy microservice (llmlang v1.1.1)
             cls.ten_name = f"{cls.net_name}-tenancy"
             cls.ten_cid = subprocess.check_output(
-                [
-                    "podman", "run", "-d", "--rm",
-                    "--network", cls.net_name,
-                    "--name", cls.ten_name,
-                    "--add-host=host.containers.internal:host-gateway",
-                    "-e", "TENANCY_PORT=3002",
-                    "-e", f"DATABASE_URL={cls.db_url}",
-                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
-                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
-                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
-                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
-                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
-                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
-                    TENANCY_IMAGE,
-                ],
+                ["podman", "run", "-d", "--rm", "--name", cls.ten_name, *common_v2_env, "-e", "TENANCY_PORT=3002", TENANCY_IMAGE],
                 text=True,
             ).strip()
             cls.containers.append(cls.ten_cid)
 
-            # 3e. Start v2 Storage microservice (llmlang v1.1.1, file:// backend)
             cls.st_name = f"{cls.net_name}-storage"
             cls.st_dir = tempfile.mkdtemp(prefix="spearmint-store-", dir=cls.tmpdir)
             os.chmod(cls.st_dir, 0o700)
             cls.st_cid = subprocess.check_output(
                 [
                     "podman", "run", "-d", "--rm",
-                    "--network", cls.net_name,
                     "--name", cls.st_name,
-                    "--add-host=host.containers.internal:host-gateway",
+                    *common_v2_env,
                     "--userns=keep-id:uid=65532,gid=65534",
                     "-v", f"{cls.st_dir}:/var/lib/spearmint-store:rw,Z",
                     "-e", "STORAGE_PORT=3003",
-                    "-e", f"DATABASE_URL={cls.db_url}",
                     "-e", "STORAGE_URL=file:///var/lib/spearmint-store",
-                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
-                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
-                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
-                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
-                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
-                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
                     STORAGE_IMAGE,
                 ],
                 text=True,
             ).strip()
             cls.containers.append(cls.st_cid)
 
-            # 3f. Start v2 Tickets microservice (llmlang v1.1.1)
             cls.tkt_name = f"{cls.net_name}-tickets"
             cls.tkt_cid = subprocess.check_output(
-                [
-                    "podman", "run", "-d", "--rm",
-                    "--network", cls.net_name,
-                    "--name", cls.tkt_name,
-                    "--add-host=host.containers.internal:host-gateway",
-                    "-e", "TICKETS_PORT=3005",
-                    "-e", f"DATABASE_URL={cls.db_url}",
-                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
-                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
-                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
-                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
-                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
-                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
-                    TICKETS_IMAGE,
-                ],
+                ["podman", "run", "-d", "--rm", "--name", cls.tkt_name, *common_v2_env, "-e", "TICKETS_PORT=3005", TICKETS_IMAGE],
                 text=True,
             ).strip()
             cls.containers.append(cls.tkt_cid)
@@ -524,7 +460,8 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/cache/nginx:rw,noexec,nosuid,size=32m",
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
-                    "-e", f"API_UPSTREAM={cls.api_name}:3001",
+                    "-e", f"API_UPSTREAM={cls.id_name}:3004",
+                    "-e", f"IDENTITY_UPSTREAM={cls.id_name}:3004",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
                     "-e", f"TICKETS_UPSTREAM={cls.tkt_name}:3005",
@@ -557,7 +494,8 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/cache/nginx:rw,noexec,nosuid,size=32m",
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
-                    "-e", f"API_UPSTREAM={cls.api_name}:3001",
+                    "-e", f"API_UPSTREAM={cls.id_name}:3004",
+                    "-e", f"IDENTITY_UPSTREAM={cls.id_name}:3004",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
                     "-e", f"TICKETS_UPSTREAM={cls.tkt_name}:3005",
@@ -596,20 +534,28 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         return {"x-goog-iap-jwt-assertion": tok}
 
     @classmethod
-    def _login(cls, email: str, password: str) -> tuple[str, dict]:
-        st, _, data = json_req(
-            f"{cls.url_a}/api/v1/auth/login",
-            method="POST",
-            payload={"email": email, "password": password},
+    def _oidc_token(cls, email: str) -> str:
+        now = int(time.time())
+        return sign_es256(
+            cls.oidc_pem,
+            OIDC_KID,
+            {"iss": cls.oidc_issuer, "aud": OIDC_CLIENT_ID, "sub": f"oidc:{email}", "email": email, "iat": now - 5, "exp": now + 600},
         )
-        assert st == 200 and data.get("token"), f"Login failed for {email}: {st} {data}"
-        return data["token"], data["user"]
 
     @classmethod
     def _seed_test_data(cls):
-        # Admin login (bootstrapped by pepperminto-api)
-        cls.tok_admin, cls.admin_user = cls._login("admin@admin.com", "1234")
-        cls.iap_admin = cls._iap_headers("admin@admin.com")
+        # Bootstrap initial admin user in Postgres and verify via v2 Identity
+        subprocess.run(
+            [
+                "podman", "exec", cls.pg_cid, "psql", "-U", "postgres", "-d", "spearmint", "-c",
+                "INSERT INTO \"User\" (\"id\", \"name\", \"email\", \"isAdmin\", \"external_user\", \"firstLogin\") "
+                "VALUES ('u-admin', 'Admin User', 'admin@barefootcoders.com', true, false, false);",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        cls.iap_admin = cls._iap_headers("admin@barefootcoders.com")
+        cls.tok_admin = cls._oidc_token("admin@barefootcoders.com")
 
         # Create Tenants + Business Units via v2 Tenancy service
         st, _, acme = json_req(
@@ -653,33 +599,24 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         cls.beta_client_id = beta["id"]
         cls.bu_beta_sec = beta["businessUnits"][0]["id"]
 
-        # Register external users and assign them to distinct Business Units
+        # Pre-stage external users into distinct Business Units via v2 Tenancy (zero v1 auth!)
         ext_users = [
-            ("alice", "Alice Acme-Eng", "alice@acme.com", "AlicePass123!", cls.bu_acme_eng),
-            ("carol", "Carol Acme-Ops", "carol@acme.com", "CarolPass123!", cls.bu_acme_ops),
-            ("bob", "Bob Beta-Sec", "bob@beta.com", "BobPass123!", cls.bu_beta_sec),
+            ("alice", "Alice Acme-Eng", "alice@acme.com", cls.bu_acme_eng),
+            ("carol", "Carol Acme-Ops", "carol@acme.com", cls.bu_acme_ops),
+            ("bob", "Bob Beta-Sec", "bob@beta.com", cls.bu_beta_sec),
         ]
         cls.tokens = {}
         cls.users = {}
-        for key, name, email, pw, bu_id in ext_users:
-            st, _, reg = json_req(
-                f"{cls.url_a}/api/v1/auth/user/register/external",
-                method="POST",
-                token=cls.tok_admin,
-                payload={"name": name, "email": email, "password": pw},
-            )
-            assert st in (200, 201), f"Register {email} failed: {st} {reg}"
-            tok, usr = cls._login(email, pw)
-            cls.tokens[key] = tok
-            cls.users[key] = usr
-
+        for key, name, email, bu_id in ext_users:
             st, _, mem = json_req(
                 f"{cls.url_a}/api/v2/tenancy/business-units/{bu_id}/members",
                 method="POST",
                 extra_headers=cls.iap_admin,
-                payload={"userId": usr["id"]},
+                payload={"email": email, "name": name},
             )
-            assert st == 201, f"Assign {email} to BU {bu_id} via v2 failed: {st} {mem}"
+            assert st == 201 and mem.get("userId"), f"Pre-stage {email} into BU {bu_id} via v2 failed: {st} {mem}"
+            cls.tokens[key] = cls._oidc_token(email)
+            cls.users[key] = {"id": mem["userId"], "email": email, "name": name}
 
         # Create segregated tickets across the 3 Business Units via v2 Tickets service
         def make_ticket(email, title, detail, bu_id):
@@ -717,7 +654,6 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         )
 
         # Create Knowledge Base content via v2 Knowledge service (2 published, 1 internal draft)
-        cls.iap_admin = cls._iap_headers("admin@admin.com")
         kb_articles = [
             (
                 "kb_sso",
@@ -1056,6 +992,22 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             json_req(f"{self.url_a}/api/v2/knowledge/articles", extra_headers=self._iap_headers("alice@acme.com"))[0],
             403,
         )
+
+        # v2 Identity: auth config discovery, profile verification, and admin-only users directory
+        st, _, auth_cfg = json_req(f"{self.url_a}/api/v2/identity/auth/config")
+        self.assertEqual(st, 200)
+        self.assertTrue(auth_cfg["iap"]["enabled"])
+        self.assertTrue(auth_cfg["oidc"]["enabled"])
+
+        st, _, alice_prof = json_req(f"{self.url_a}/api/v2/identity/profile", token=self.tokens["alice"])
+        self.assertEqual(st, 200)
+        self.assertTrue(alice_prof["isExternal"])
+        self.assertEqual([b["slug"] for b in alice_prof["businessUnits"]], ["acme-eng"])
+
+        st, _, users_res = json_req(f"{self.url_a}/api/v2/identity/users", extra_headers=self.iap_admin)
+        self.assertEqual(st, 200)
+        self.assertTrue({"admin@barefootcoders.com", "alice@acme.com", "carol@acme.com", "bob@beta.com"}.issubset({u["email"] for u in users_res.get("items", [])}))
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/identity/users", token=self.tokens["alice"])[0], 403)
 
         # v2 Integrations: admin sees webhook & email source; external user blocked (403); per-user notification isolation
         st, _, whs = json_req(f"{self.url_a}/api/v2/integrations/webhooks", extra_headers=self.iap_admin)

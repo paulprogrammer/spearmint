@@ -13,22 +13,26 @@ export default function Login() {
     if (!router.query.code) return;
 
     try {
-      const params = new URLSearchParams();
-      params.set("code", String(router.query.code));
-      params.set("state", String(router.query.state ?? ""));
-      // session_state and iss are optional — only forward if actually present
-      if (router.query.session_state) params.set("session_state", String(router.query.session_state));
-      if (router.query.iss) params.set("iss", String(router.query.iss));
-
-      const res = await fetch(`/api/v1/auth/oidc/callback?${params.toString()}`);
+      const res = await fetch(`/api/v2/identity/auth/oidc/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: String(router.query.code),
+          state: String(router.query.state ?? ""),
+        }),
+      });
       const sso = await res.json();
 
-      if (!sso.success) {
+      if (!res.ok || !sso.token) {
         const errorParam =
           sso.code || (res.status >= 500 ? "oidc_error" : "account_not_found");
         router.push(`/auth/login?error=${encodeURIComponent(errorParam)}`);
       } else {
-        setandRedirect(sso.token, sso.onboarding, Boolean(sso.external_user));
+        setandRedirect(
+          sso.token,
+          Boolean(sso.user?.firstLogin),
+          Boolean(sso.user?.isExternal)
+        );
       }
     } catch {
       router.push("/auth/login?error=oidc_error");

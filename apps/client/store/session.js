@@ -1,7 +1,8 @@
 // UserContext.js
-import { deleteCookie, getCookie } from "cookies-next";
+import { deleteCookie } from "cookies-next";
 import { useRouter } from "~lib/router";
 import { createContext, useContext, useEffect, useState } from "react";
+import { v2Json } from "~lib/v2-api";
 
 const UserContext = createContext();
 
@@ -11,31 +12,28 @@ export const SessionProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   const fetchUserProfile = async () => {
-    const token = getCookie("session");
     try {
-      await fetch(`/api/v1/auth/profile`, {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      })
-        .then((res) => res.json())
-        .then((res) => {
-          if (res.user) {
-            setUser(res.user);
-            setLoading(false);
-          } else if (res.code === "no_business_unit") {
-            deleteCookie("session", { path: "/" });
-            router.push("/auth/login?error=no_business_unit");
-          } else {
-            console.error("Failed to fetch user profile");
-            router.push("/auth/login");
-          }
+      const profile = await v2Json(`/api/v2/identity/profile`);
+      if (profile && profile.id) {
+        setUser({
+          ...profile,
+          external_user: Boolean(profile.isExternal ?? profile.external_user),
+          notifcations: Array.isArray(profile.notifcations)
+            ? profile.notifcations
+            : [],
         });
+        setLoading(false);
+      } else {
+        router.push("/auth/login");
+      }
     } catch (error) {
-      console.error("Error fetching user profile:", error);
-      router.push("/auth/login");
+      if (error?.code === "no_business_unit") {
+        deleteCookie("session", { path: "/" });
+        router.push("/auth/login?error=no_business_unit");
+      } else {
+        console.error("Error fetching user profile:", error);
+        router.push("/auth/login");
+      }
     } finally {
       setLoading(false);
     }

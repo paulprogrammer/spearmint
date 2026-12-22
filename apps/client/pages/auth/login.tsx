@@ -70,43 +70,27 @@ export default function Login({}) {
 
   async function checkAuthMethods() {
     try {
-      const res = await fetch(`/api/v1/auth/check`, {
+      const res = await fetch(`/api/v2/identity/auth/config`, {
         method: "GET",
         headers: { "Content-Type": "application/json" },
       }).then((r) => r.json());
 
-      if (res.success && res.url) {
-        setUrl(res.url);
+      if (res.oidc?.enabled && res.oidc?.authorizationUrl) {
+        setUrl(res.oidc.authorizationUrl);
       }
 
-      if (res.oidcLabel) {
-        setOidcLabel(res.oidcLabel);
+      if (res.oidc?.buttonLabel) {
+        setOidcLabel(res.oidc.buttonLabel);
       }
 
-      setLocalLoginEnabled(res.localLoginEnabled !== false);
+      setLocalLoginEnabled(res.localLoginEnabled === true);
 
       if (res.iap) {
-        setIap(res.iap);
-        if (res.iap.enabled && res.iap.assertionPresent && !router.query.error) {
-          setStatus("loading");
-          const iapRes = await fetch(`/api/v1/auth/iap/session`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-          }).then((r) => r.json());
-
-          if (iapRes.success && iapRes.token) {
-            setCookie("session", iapRes.token, { path: "/" });
-            router.push(iapRes.onboarding ? "/onboarding" : "/");
-            return;
-          }
-          setStatus("idle");
-          toast({
-            variant: "destructive",
-            title: "SSO Sign-in Failed",
-            description:
-              iapRes.message || "Unable to complete Barefoot Coders SSO login.",
-          });
-        }
+        setIap({
+          enabled: Boolean(res.iap.enabled),
+          loginUrl: res.iap.loginUrl || "/api/v2/identity/auth/iap/login",
+          assertionPresent: false,
+        });
       }
     } catch (error) {
       console.error("Failed to check auth methods:", error);

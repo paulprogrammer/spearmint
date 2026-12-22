@@ -22,6 +22,7 @@ import {
 } from "@/shadcn/ui/select";
 
 import { useUser } from "../store/session";
+import { v2Json } from "~lib/v2-api";
 
 export default function UserProfile() {
   const { user } = useUser();
@@ -43,17 +44,10 @@ export default function UserProfile() {
   }
 
   async function updateProfile() {
-    await fetch(`/api/v1/auth/profile`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-      },
+    await v2Json(`/api/v2/identity/profile`, {
+      method: "PATCH",
       body: JSON.stringify({
-        id: user.id,
-        // If name is blank, fall back to email so clients always have a display name
         name: name && String(name).trim().length > 0 ? name : user.email,
-        email: email ? email : user.email,
         language: language ? language : user.language,
       }),
     });
