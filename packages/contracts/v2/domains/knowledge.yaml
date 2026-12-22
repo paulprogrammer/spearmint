@@ -33,26 +33,40 @@ paths:
   /public/articles:
     get:
       operationId: listPublicArticles
-      summary: List published public knowledge base articles
+      summary: List published knowledge base articles for the CNAME-resolved tenant
+      description: >
+        Resolves the tenant strictly from X-Forwarded-Host / Host against a verified
+        CustomDomain for an active Client. Fails closed with 404 for unmapped or
+        unverified hosts (there is no global/unattributed KB).
       x-access: public
       tags:
         - public-kb
       parameters:
+        - name: tag
+          in: query
+          description: Optional exact tag filter.
+          schema:
+            type: string
         - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
         - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
         - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
       responses:
         "200":
-          description: Paginated public articles
+          description: Paginated tenant-scoped public articles
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ArticleListResponse"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
 
   /public/articles/{slug}:
     get:
       operationId: getPublicArticleBySlug
-      summary: Retrieve a published knowledge base article by slug
+      summary: Retrieve a published knowledge base article by slug for the CNAME-resolved tenant
+      description: >
+        Resolves the tenant from X-Forwarded-Host / Host and matches (clientId, slug)
+        where published = true. Fails closed with 404 for unmapped hosts or cross-tenant slugs.
       x-access: public
       tags:
         - public-kb
@@ -64,7 +78,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Published article
+          description: Published tenant-scoped article
           content:
             application/json:
               schema:
@@ -75,7 +89,7 @@ paths:
   /articles:
     get:
       operationId: listStaffArticles
-      summary: List all knowledge base articles (including drafts)
+      summary: List knowledge base articles across all tenants or filtered by clientId (including drafts)
       x-access: staff
       x-permission: kb::read
       security:
@@ -83,6 +97,11 @@ paths:
       tags:
         - articles
       parameters:
+        - name: clientId
+          in: query
+          description: Optional tenant filter; omit for cross-tenant service-provider view.
+          schema:
+            type: string
         - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
         - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
         - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
@@ -255,6 +274,7 @@ components:
       additionalProperties: false
       required:
         - id
+        - clientId
         - title
         - slug
         - body
@@ -264,6 +284,12 @@ components:
       properties:
         id:
           type: string
+        clientId:
+          type: string
+        clientName:
+          type:
+            - string
+            - "null"
         title:
           type: string
         slug:
@@ -301,9 +327,13 @@ components:
       type: object
       additionalProperties: false
       required:
+        - clientId
         - title
         - body
       properties:
+        clientId:
+          type: string
+          minLength: 1
         title:
           type: string
           minLength: 1

@@ -116,6 +116,10 @@ paths:
     $ref: "./domains/tickets.yaml#/paths/~1{ticketId}~1comments"
   /api/v2/tickets/{ticketId}/time-entries:
     $ref: "./domains/tickets.yaml#/paths/~1{ticketId}~1time-entries"
+  /api/v2/tickets/public:
+    $ref: "./domains/tickets.yaml#/paths/~1public"
+  /api/v2/tickets/public/{ticketId}:
+    $ref: "./domains/tickets.yaml#/paths/~1public~1{ticketId}"
   /api/v2/tickets/portal:
     $ref: "./domains/tickets.yaml#/paths/~1portal"
   /api/v2/tickets/portal/{ticketId}:

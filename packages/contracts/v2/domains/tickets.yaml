@@ -10,9 +10,11 @@ servers:
     description: Spearmint Tickets Domain base path
 tags:
   - name: staff-tickets
-    description: Internal staff ticket management and metrics
+    description: Internal staff ticket management and metrics (cross-tenant by default, filterable by clientId)
   - name: portal-tickets
-    description: External customer portal ticket views (BU-scoped, public comments only)
+    description: External customer portal ticket views (BU-scoped, account required for creation)
+  - name: public-tickets
+    description: Anonymous read-only browsing of publicly scoped tickets (strictly CNAME tenant-segregated)
   - name: comments
     description: Ticket comments (public and internal)
   - name: time-tracking
@@ -118,13 +120,19 @@ paths:
   /metrics:
     get:
       operationId: getTicketMetrics
-      summary: Retrieve aggregate open, closed, and unassigned ticket counts
+      summary: Retrieve aggregate open, closed, and unassigned ticket counts (global or per-tenant)
       x-access: staff
       x-permission: ticket::read
       security:
         - bearerAuth: []
       tags:
         - staff-tickets
+      parameters:
+        - name: clientId
+          in: query
+          description: Optional tenant filter; omit for cross-tenant service-provider metrics.
+          schema:
+            type: string
       responses:
         "200":
           description: Aggregate ticket counts
@@ -357,6 +365,67 @@ paths:
         "404":
           $ref: "../common/problem-details.yaml#/components/responses/NotFound"
 
+  /public:
+    get:
+      operationId: listPublicTickets
+      summary: Browse publicly scoped tickets anonymously for the CNAME-resolved tenant
+      description: >
+        Resolves the tenant strictly from X-Forwarded-Host / Host against a verified
+        CustomDomain for an active Client. Returns only tickets where public = true
+        and hidden = false for that tenant, using a PII-redacted projection. Fails
+        closed with 404 for unmapped or unverified hosts. Ticket creation is not
+        permitted anonymously.
+      x-access: public
+      tags:
+        - public-tickets
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, closed, all]
+            default: open
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [low, normal, high]
+        - $ref: "../common/pagination.yaml#/components/parameters/SearchParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/LimitParam"
+        - $ref: "../common/pagination.yaml#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated tenant-scoped public tickets (PII-redacted)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicTicketListResponse"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
+  /public/{ticketId}:
+    get:
+      operationId: getPublicTicket
+      summary: Retrieve a single publicly scoped ticket anonymously for the CNAME-resolved tenant
+      description: >
+        Returns a single ticket only when it belongs to the CNAME-resolved tenant,
+        has public = true and hidden = false, and includes only public comments.
+        Cross-tenant or private ticket IDs return 404.
+      x-access: public
+      tags:
+        - public-tickets
+      parameters:
+        - $ref: "#/components/parameters/TicketIdParam"
+      responses:
+        "200":
+          description: Public ticket detail (PII-redacted, public comments only)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicTicket"
+        "404":
+          $ref: "../common/problem-details.yaml#/components/responses/NotFound"
+
   /portal:
     get:
       operationId: listPortalTickets
@@ -575,6 +644,64 @@ components:
           type: string
           format: date-time
 
+    PublicTicket:
+      type: object
+      additionalProperties: false
+      description: >
+        Strict anonymous read-only ticket projection for CNAME-scoped public browsing.
+        Excludes reporter PII (email), internal notes, internal comments, and time entries.
+      required:
+        - id
+        - number
+        - title
+        - priority
+        - isComplete
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        number:
+          type: integer
+        title:
+          type: string
+        detail:
+          type:
+            - string
+            - "null"
+        priority:
+          $ref: "#/components/schemas/TicketPriority"
+        isComplete:
+          type: boolean
+        businessUnit:
+          oneOf:
+            - $ref: "#/components/schemas/TicketBusinessUnitRef"
+            - type: "null"
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/PortalComment"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PublicTicketListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - pageInfo
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicTicket"
+        pageInfo:
+          $ref: "../common/pagination.yaml#/components/schemas/PageInfo"
+
     PortalTicket:
       type: object
       additionalProperties: false
@@ -586,6 +713,7 @@ components:
         - detail
         - priority
         - isComplete
+        - public
         - businessUnit
         - createdAt
         - updatedAt
@@ -604,6 +732,9 @@ components:
           $ref: "#/components/schemas/TicketPriority"
         isComplete:
           type: boolean
+        public:
+          type: boolean
+          description: Whether this ticket is visible on the tenant's anonymous public ticket browser.
         businessUnit:
           $ref: "#/components/schemas/TicketBusinessUnitRef"
         comments:
@@ -626,6 +757,7 @@ components:
         - title
         - priority
         - isComplete
+        - public
         - createdAt
         - updatedAt
       properties:
@@ -643,6 +775,9 @@ components:
           $ref: "#/components/schemas/TicketPriority"
         isComplete:
           type: boolean
+        public:
+          type: boolean
+          description: Whether this ticket is visible on the tenant's anonymous public ticket browser.
         requesterName:
           type:
             - string
@@ -725,6 +860,10 @@ components:
           type: string
         priority:
           $ref: "#/components/schemas/TicketPriority"
+        public:
+          type: boolean
+          default: false
+          description: Defaults to false (private); set true to expose on the tenant's public ticket browser.
         businessUnitId:
           type: string
         assignedToId:
@@ -757,6 +896,8 @@ components:
         priority:
           $ref: "#/components/schemas/TicketPriority"
         isComplete:
+          type: boolean
+        public:
           type: boolean
         assignedToId:
           type:
