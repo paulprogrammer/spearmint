@@ -1,8 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "~lib/router";
-import { ApiError, clearSessionToken } from "~lib/v2-api";
-import { getSessionToken } from "~lib/auth";
+import { ApiError } from "~lib/v2-api";
 import {
   PROFILE_QUERY_KEY,
   PROFILE_REFETCH_MS,
@@ -24,12 +23,10 @@ function normalizeProfile(profile: any) {
 export const SessionProvider = ({ children }: { children: React.ReactNode }) => {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const hasToken = Boolean(getSessionToken());
 
   const { data, error, isPending, refetch } = useQuery({
     queryKey: PROFILE_QUERY_KEY,
     queryFn: fetchProfile,
-    enabled: hasToken,
     retry: false,
     staleTime: PROFILE_STALE_MS,
     refetchInterval: PROFILE_REFETCH_MS,
@@ -38,27 +35,25 @@ export const SessionProvider = ({ children }: { children: React.ReactNode }) => 
 
   const user = useMemo(() => normalizeProfile(data), [data]);
 
-  // Redirect rules: no token, an auth failure, or an empty profile.
+  // Redirect on auth failure or empty profile.
   // A transient failure (network blip, 5xx) after a successful load keeps the
   // current user instead of logging them out.
   useEffect(() => {
-    if (!hasToken) {
-      router.push("/auth/login");
-      return;
-    }
     if (error) {
       if (error instanceof ApiError && error.code === "no_business_unit") {
-        clearSessionToken();
         queryClient.removeQueries({ queryKey: PROFILE_QUERY_KEY });
         router.push("/auth/login?error=no_business_unit");
-      } else if (!user || (error instanceof ApiError && (error.status === 401 || error.status === 403))) {
+      } else if (
+        !user ||
+        (error instanceof ApiError && (error.status === 401 || error.status === 403))
+      ) {
         console.error("Error fetching user profile:", error);
         router.push("/auth/login");
       }
     } else if (data !== undefined && !user) {
       router.push("/auth/login");
     }
-  }, [hasToken, error, data, user, router.pathname]);
+  }, [error, data, user, router.pathname]);
 
   const setUser = useCallback(
     (next: any) => queryClient.setQueryData(PROFILE_QUERY_KEY, next),
@@ -66,10 +61,8 @@ export const SessionProvider = ({ children }: { children: React.ReactNode }) => 
   );
   const fetchUserProfile = useCallback(() => refetch(), [refetch]);
 
-  const loading = hasToken ? isPending : false;
-
   return (
-    <UserContext.Provider value={{ user, setUser, loading, fetchUserProfile }}>
+    <UserContext.Provider value={{ user, setUser, loading: isPending, fetchUserProfile }}>
       {children}
     </UserContext.Provider>
   );

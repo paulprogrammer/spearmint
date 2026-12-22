@@ -1,4 +1,3 @@
-import { setSessionToken } from "../../lib/v2-api";
 import { useRouter } from "~lib/router";
 import { useEffect } from "react";
 
@@ -26,7 +25,7 @@ export default function OidcCallbackPage() {
         });
         const sso = await res.json().catch(() => ({}));
 
-        if (!res.ok || !sso.token) {
+        if (!res.ok || !sso.user) {
           const errorParam =
             sso.code || (res.status >= 500 ? "oidc_error" : "account_not_found");
           window.location.replace(
@@ -35,7 +34,7 @@ export default function OidcCallbackPage() {
           return;
         }
 
-        setSessionToken(sso.token);
+        // The identity service already set the HttpOnly session cookie in Set-Cookie.
         const dest = sso.user?.isExternal ? "/portal" : "/";
         window.location.replace(dest);
       } catch {

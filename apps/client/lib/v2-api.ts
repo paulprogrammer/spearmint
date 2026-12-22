@@ -1,20 +1,11 @@
-import {
-  authFetch,
-  clearSessionToken,
-  getSessionToken,
-  setSessionToken,
-} from "./auth";
-
-// Session handling lives in ./auth. Re-exported for existing imports.
-export { clearSessionToken, getSessionToken, setSessionToken };
+import { authFetch } from "./auth";
 
 export async function logoutSession(): Promise<void> {
   try {
     await v2Fetch("/api/v2/identity/auth/logout", { method: "POST" });
   } catch {
-    // Always clear local session even if server logout call fails
+    // Always navigate to login even if the logout call fails
   } finally {
-    clearSessionToken();
     if (typeof window !== "undefined") {
       window.location.replace("/auth/login");
     }

@@ -1151,7 +1151,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         )
 
     def test_05_logout_clears_session_and_closes_portal(self):
-        """Logging out via the UI clears localStorage/cookie session, redirects to /auth/login, and revokes portal access."""
+        """Logging out via the UI clears the HttpOnly session cookie, redirects to /auth/login, and revokes portal access."""
         if not CHROMIUM_BIN:
             self.skipTest("chromium-browser not available")
 
@@ -1200,14 +1200,22 @@ const [cdpPort, baseUrl, token] = process.argv.slice(1);
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
   await send('Page.enable');
-  // 1. Seed signed-in session in localStorage and open /portal
-  await send('Page.navigate', { url: `${baseUrl}/auth/login` });
-  await wait(1200);
-  await evalJs(`window.localStorage.setItem("spearmint_session_token", ${JSON.stringify(token)});`);
+  await send('Network.enable');
+  // 1. Seed signed-in HttpOnly session cookie via CDP and open /portal
+  await send('Network.setCookie', {
+    name: 'session',
+    value: token,
+    url: baseUrl,
+    path: '/',
+    httpOnly: true,
+    sameSite: 'Lax',
+  });
   await send('Page.navigate', { url: `${baseUrl}/portal` });
   await wait(2500);
   const portalUrl = await evalJs("window.location.href");
   if (!portalUrl.includes("/portal")) throw new Error("Failed to stay on /portal before logout: " + portalUrl);
+  const jsVisibleCookie = await evalJs("document.cookie");
+  if (jsVisibleCookie.includes("session=")) throw new Error("Expected HttpOnly session cookie to be hidden from document.cookie");
 
   // 2. Open AccountDropdown and click Log out
   const opened = await evalJs(`(() => {
@@ -1229,9 +1237,10 @@ const [cdpPort, baseUrl, token] = process.argv.slice(1);
   await wait(2000);
 
   const afterLogoutUrl = await evalJs("window.location.href");
-  const remainingToken = await evalJs('window.localStorage.getItem("spearmint_session_token")');
+  const { cookies } = await send('Network.getCookies', { urls: [baseUrl] });
+  const remainingSession = cookies.find(c => c.name === 'session' && c.value);
   if (!afterLogoutUrl.includes("/auth/login")) throw new Error("Expected redirect to /auth/login after logout, got: " + afterLogoutUrl);
-  if (remainingToken !== null) throw new Error("Expected spearmint_session_token to be cleared, got: " + remainingToken);
+  if (remainingSession) throw new Error("Expected HttpOnly session cookie to be cleared, got: " + JSON.stringify(remainingSession));
 
   // 3. Revisiting /portal MUST bounce back to /auth/login (session closed)
   await send('Page.navigate', { url: `${baseUrl}/portal` });

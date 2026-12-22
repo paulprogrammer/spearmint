@@ -23,6 +23,23 @@ function jsAsJsxPlugin(): Plugin {
   };
 }
 
+function withSessionCookie(target: string) {
+  return {
+    target,
+    changeOrigin: true,
+    configure(proxy: any) {
+      proxy.on("proxyReq", (proxyReq: any, req: any) => {
+        if (proxyReq.getHeader("authorization")) return;
+        const cookie = req.headers.cookie || "";
+        const match = cookie.match(/(?:^|;\s*)session=([^;]+)/);
+        if (match) {
+          proxyReq.setHeader("Authorization", `Bearer ${decodeURIComponent(match[1])}`);
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [jsAsJsxPlugin(), react()],
   resolve: {
@@ -47,34 +64,13 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 3002,
     proxy: {
-      "/api/v2/identity": {
-        target: process.env.IDENTITY_URL || "http://localhost:3004",
-        changeOrigin: true,
-      },
-      "/api/v2/tickets": {
-        target: process.env.TICKETS_URL || "http://localhost:3005",
-        changeOrigin: true,
-      },
-      "/api/v2/storage": {
-        target: process.env.STORAGE_URL || "http://localhost:3003",
-        changeOrigin: true,
-      },
-      "/api/v2/tenancy": {
-        target: process.env.TENANCY_URL || "http://localhost:3002",
-        changeOrigin: true,
-      },
-      "/api/v2/integrations": {
-        target: process.env.INTEGRATIONS_URL || "http://localhost:3007",
-        changeOrigin: true,
-      },
-      "/api/v2/knowledge": {
-        target: process.env.KNOWLEDGE_URL || "http://localhost:3006",
-        changeOrigin: true,
-      },
-      "/api/v2/admin": {
-        target: process.env.ADMIN_URL || "http://localhost:3008",
-        changeOrigin: true,
-      },
+      "/api/v2/identity": withSessionCookie(process.env.IDENTITY_URL || "http://localhost:3004"),
+      "/api/v2/tickets": withSessionCookie(process.env.TICKETS_URL || "http://localhost:3005"),
+      "/api/v2/storage": withSessionCookie(process.env.STORAGE_URL || "http://localhost:3003"),
+      "/api/v2/tenancy": withSessionCookie(process.env.TENANCY_URL || "http://localhost:3002"),
+      "/api/v2/integrations": withSessionCookie(process.env.INTEGRATIONS_URL || "http://localhost:3007"),
+      "/api/v2/knowledge": withSessionCookie(process.env.KNOWLEDGE_URL || "http://localhost:3006"),
+      "/api/v2/admin": withSessionCookie(process.env.ADMIN_URL || "http://localhost:3008"),
     },
   },
   build: {
