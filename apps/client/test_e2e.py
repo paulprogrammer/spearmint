@@ -41,7 +41,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.5.1")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.5.4")
 IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.2")
 TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.7")
 STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
@@ -1149,6 +1149,119 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             )[0],
             404,
         )
+
+    def test_05_logout_clears_session_and_closes_portal(self):
+        """Logging out via the UI clears localStorage/cookie session, redirects to /auth/login, and revokes portal access."""
+        if not CHROMIUM_BIN:
+            self.skipTest("chromium-browser not available")
+
+        cdp_port = free_port()
+        user_dir = tempfile.mkdtemp(prefix="spearmint-logout-e2e-")
+        chrome = subprocess.Popen(
+            [
+                CHROMIUM_BIN,
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--disable-dev-shm-usage",
+                f"--remote-debugging-port={cdp_port}",
+                f"--user-data-dir={user_dir}",
+                "about:blank",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            wait_tcp("127.0.0.1", cdp_port, timeout=15.0)
+            node_script = r"""
+const [cdpPort, baseUrl, token] = process.argv.slice(1);
+(async () => {
+  const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+  const page = pages.find(p => p.type === 'page') || pages[0];
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+      else resolve(msg.result);
+    }
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const cid = ++id;
+    pending.set(cid, { resolve, reject });
+    ws.send(JSON.stringify({ id: cid, method, params }));
+  });
+  const evalJs = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+  await send('Page.enable');
+  // 1. Seed signed-in session in localStorage and open /portal
+  await send('Page.navigate', { url: `${baseUrl}/auth/login` });
+  await wait(1200);
+  await evalJs(`window.localStorage.setItem("spearmint_session_token", ${JSON.stringify(token)});`);
+  await send('Page.navigate', { url: `${baseUrl}/portal` });
+  await wait(2500);
+  const portalUrl = await evalJs("window.location.href");
+  if (!portalUrl.includes("/portal")) throw new Error("Failed to stay on /portal before logout: " + portalUrl);
+
+  // 2. Open AccountDropdown and click Log out
+  const opened = await evalJs(`(() => {
+    const btn = document.querySelector('[data-testid="account-menu-trigger"]');
+    if (!btn) return false;
+    btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }));
+    btn.click();
+    return true;
+  })()`);
+  if (!opened) throw new Error("Account menu trigger not found on /portal");
+  await wait(500);
+  const clickedLogout = await evalJs(`(() => {
+    const item = document.querySelector('[data-testid="logout-btn"]');
+    if (!item) return false;
+    item.click();
+    return true;
+  })()`);
+  if (!clickedLogout) throw new Error("Logout button not found in dropdown");
+  await wait(2000);
+
+  const afterLogoutUrl = await evalJs("window.location.href");
+  const remainingToken = await evalJs('window.localStorage.getItem("spearmint_session_token")');
+  if (!afterLogoutUrl.includes("/auth/login")) throw new Error("Expected redirect to /auth/login after logout, got: " + afterLogoutUrl);
+  if (remainingToken !== null) throw new Error("Expected spearmint_session_token to be cleared, got: " + remainingToken);
+
+  // 3. Revisiting /portal MUST bounce back to /auth/login (session closed)
+  await send('Page.navigate', { url: `${baseUrl}/portal` });
+  await wait(2500);
+  const revisitUrl = await evalJs("window.location.href");
+  if (!revisitUrl.includes("/auth/login")) throw new Error("Portal still accessible after logout: " + revisitUrl);
+
+  // 4. /public-tickets MUST revert to "Sign In to Submit"
+  await send('Page.navigate', { url: `${baseUrl}/public-tickets` });
+  await wait(1500);
+  const pubText = await evalJs("document.body.innerText");
+  if (!pubText.includes("Sign In to Submit")) throw new Error("Expected 'Sign In to Submit' after logout");
+
+  process.stdout.write(JSON.stringify({ ok: true, afterLogoutUrl, revisitUrl }));
+  ws.close();
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+            out = subprocess.check_output(
+                ["node", "-e", node_script, str(cdp_port), self.url_a, self.tokens["alice"]],
+                text=True,
+                timeout=35,
+            )
+            self.assertTrue(json.loads(out)["ok"])
+        finally:
+            chrome.terminate()
+            try:
+                chrome.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                chrome.kill()
+            shutil.rmtree(user_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/shadcn/ui/sidebar";
+import { logoutSession } from "~lib/v2-api";
 
 export function NavUser({
   user,
@@ -100,7 +101,11 @@ export function NavUser({
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => logoutSession()}
+              data-testid="nav-logout-btn"
+              className="cursor-pointer"
+            >
               <LogOut />
               Log out
             </DropdownMenuItem>

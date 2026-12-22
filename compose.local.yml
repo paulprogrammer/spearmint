@@ -149,7 +149,7 @@ services:
       ADMIN_PORT: "3008"
 
   client:
-    image: localhost/spearmint-client:0.5.3
+    image: localhost/spearmint-client:0.5.4
     depends_on:
       - identity
       - tenancy

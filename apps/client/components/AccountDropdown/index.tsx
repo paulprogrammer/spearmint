@@ -32,8 +32,7 @@ import {
 } from "@/shadcn/ui/dropdown-menu";
 import { useUser } from "../../store/session";
 import { useRouter } from "~lib/router";
-import { deleteCookie } from "cookies-next";
-import { v2Json } from "~lib/v2-api";
+import { logoutSession } from "~lib/v2-api";
 
 export function AccountDropdown() {
   const { user } = useUser();
@@ -45,12 +44,7 @@ export function AccountDropdown() {
     : "https://github.com/DelilahSaturn/pepperminto/issues";
 
   async function logout() {
-    try {
-      await v2Json(`/api/v2/identity/auth/logout`, { method: "POST" });
-    } finally {
-      deleteCookie("session", { path: "/" });
-      location.reload();
-    }
+    await logoutSession();
   }
 
   return (
@@ -59,6 +53,7 @@ export function AccountDropdown() {
         <Button
           variant="outline"
           size="sm"
+          data-testid="account-menu-trigger"
           className="h-9 border-border/60 bg-background/70 px-3 text-foreground shadow-sm backdrop-blur hover:bg-accent hover:text-accent-foreground"
         >
           {user?.name && String(user.name).trim().length > 0 ? user.name : user?.email}
@@ -156,6 +151,7 @@ export function AccountDropdown() {
         <DropdownMenuItem
           className="hover:cursor-pointer"
           onClick={() => logout()}
+          data-testid="logout-btn"
         >
           <LogOut className="mr-2 h-4 w-4" />
           <span>Log out</span>
