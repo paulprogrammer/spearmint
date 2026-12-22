@@ -146,7 +146,7 @@ export default function KnowledgeBaseAdmin({
           <div className="flex gap-2">
             <Button
               variant="outline"
-              onClick={() => router.push("/admin/knowledge-base-branding")}
+              onClick={() => router.push("/admin/platform")}
             >
               Edit Branding
             </Button>
