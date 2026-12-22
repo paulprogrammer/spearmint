@@ -14,34 +14,32 @@ export default function UpdateUserModal({ user }) {
   const router = useRouter();
 
   async function updateUser() {
-    await fetch(`/api/v1/auth/user/role`, {
-      method: "PUT",
+    const token = getCookie("session");
+    const resp = await fetch(`/api/v2/identity/users/${encodeURIComponent(user.id)}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        role: admin,
-        id: user.id,
+        isAdmin: Boolean(admin),
       }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success === true) {
-          toast({
-            variant: "default",
-            title: "Success",
-            description: "User updated succesfully",
-          });
-        } else {
-          toast({
-            variant: "destructive",
-            title: "Error",
-            description: res.message,
-          });
-        }
+    });
+    if (resp.ok) {
+      toast({
+        variant: "default",
+        title: "Success",
+        description: "User updated successfully",
       });
-    // .then(() => router.reload());
+    } else {
+      const err = await resp.json().catch(() => ({}));
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: err.detail || err.title || "Failed to update user",
+      });
+    }
   }
 
   return (

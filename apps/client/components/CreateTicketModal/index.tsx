@@ -67,36 +67,34 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fetchClients = async () => {
-    await fetch(`/api/v1/clients/all`, {
+    await fetch(`/api/v2/tenancy/clients`, {
       method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     })
       .then((res) => res.json())
       .then((res) => {
         if (res) {
-          setOptions(res.clients);
+          setOptions(res.items || []);
         }
       });
   };
 
   async function fetchUsers() {
     try {
-      await fetch(`/api/v1/users/all`, {
+      await fetch(`/api/v2/identity/users`, {
         method: "GET",
+        credentials: "include",
         headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       })
         .then((res) => res.json())
         .then((res) => {
           if (res) {
-            // TODO: THINK ABOUT AUTO ASSIGN PREFERENCES
-            // setEngineer(user)
-            setUsers(res.users);
+            setUsers(res.items || []);
           }
         });
     } catch (error) {
@@ -148,17 +146,17 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
         const formData = new FormData();
         formData.append("file", file);
         const res = await fetch(
-          `/api/v1/storage/ticket/${ticketId}/upload/single`,
+          `/api/v2/storage/tickets/${encodeURIComponent(ticketId)}/files`,
           {
             method: "POST",
+            credentials: "include",
             body: formData,
             headers: {
-              Authorization: `Bearer ${token}`,
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
           }
         );
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success) continue;
+        if (!res.ok) continue;
       }
       setFiles([]);
     } finally {
@@ -190,49 +188,55 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
       return;
     }
 
-    const body = {
-      name: trimmedName,
-      title: trimmedTitle,
-      businessUnitId: companyId || undefined,
-      email: trimmedEmail,
-      detail: issue,
-      priority,
-      engineer: engineerId
-        ? users?.find((user: any) => user.id === engineerId)
-        : undefined,
-      type: selectedType,
-      createdBy: {
-        id: user.id,
-        name: user.name,
-        role: user.role,
-        email: user.email,
-        external_user: user.external_user,
-      },
-    };
+    const v2Priority =
+      (priority || "normal").toLowerCase() === "medium"
+        ? "normal"
+        : (priority || "normal").toLowerCase();
+    const isPortal = Boolean(user?.external_user);
+    const body = isPortal
+      ? {
+          title: trimmedTitle,
+          detail: issue,
+          priority: v2Priority,
+          businessUnitId: companyId || undefined,
+        }
+      : {
+          requesterName: trimmedName,
+          requesterEmail: trimmedEmail,
+          title: trimmedTitle,
+          detail: issue,
+          priority: v2Priority,
+          businessUnitId: companyId || undefined,
+          assignedToId: engineerId || undefined,
+        };
 
-    const response = await fetch(`/api/v1/ticket/create`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(body),
-    });
-    const res = await response.json();
+    const response = await fetch(
+      isPortal ? `/api/v2/tickets/portal` : `/api/v2/tickets`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    const res = await response.json().catch(() => ({}));
 
-    if (res.success === true) {
+    if (response.ok && res.id) {
       await uploadAttachments(res.id);
       toast({
         variant: "default",
         title: "Success",
-        description: "Ticket created succesfully",
+        description: "Ticket created successfully",
       });
-      router.push(user.external_user ? "/portal/issues/open" : "/issues");
+      router.push(isPortal ? "/portal/issues/open" : "/issues");
     } else {
       toast({
         variant: "destructive",
         title: `Error`,
-        description: res.message,
+        description: res.detail || res.title || "Failed to create ticket",
       });
     }
   }

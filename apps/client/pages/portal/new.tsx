@@ -139,8 +139,13 @@ export default function ClientTicketNew() {
     }
 
     setIsLoading(true);
-    await fetch(`/api/v1/ticket/create`, {
+    const v2Priority =
+      (priority || "normal").toLowerCase() === "medium"
+        ? "normal"
+        : (priority || "normal").toLowerCase();
+    await fetch(`/api/v2/tickets/portal`, {
       method: "POST",
+      credentials: "include",
       headers: {
         "content-type": "application/json",
         ...(token
@@ -150,24 +155,15 @@ export default function ClientTicketNew() {
           : {}),
       },
       body: JSON.stringify({
-        name: user.name,
         title: subject,
-        email: user.email,
         detail: description,
-        priority,
-        type: selectedType,
+        priority: v2Priority,
         businessUnitId: resolvedBuId || undefined,
-        createdBy: {
-          id: user.id,
-          name: user.name,
-          role: user.role,
-          email: user.email,
-        },
       }),
     })
-      .then((res) => res.json())
-      .then(async (res) => {
-        if (res.success) {
+      .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
+      .then(async ({ ok, data: res }) => {
+        if (ok && res.id) {
           toast({
             variant: "default",
             title: "Ticket created",

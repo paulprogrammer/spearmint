@@ -41,17 +41,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.5.0")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.5.1")
 IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.2")
-TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
+TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.7")
 STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
-TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.2")
-KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
-INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
-MIGRATE_IMAGE = os.environ.get(
-    "MIGRATE_IMAGE",
-    "us-central1-docker.pkg.dev/bfc-sbx-pcw-g-adcf-0e2b/bfc-apps/pepperminto-migrate:0.3.1",
-)
+TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.3")
+KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.2")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.3")
+ADMIN_IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.0")
+MIGRATE_IMAGE = os.environ.get("MIGRATE_IMAGE", "localhost/spearmint-migrate:0.3.4")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 CHROMIUM_BIN = os.environ.get("CHROMIUM_BIN", shutil.which("chromium-browser") or shutil.which("chromium") or "")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
@@ -212,7 +210,7 @@ def dump_dom(
 ) -> str:
     if not CHROMIUM_BIN:
         raise RuntimeError("No chromium binary found for DOM verification")
-    if not session_cookie:
+    if not session_cookie and not extra_headers:
         proc = subprocess.run(
             [
                 CHROMIUM_BIN,
@@ -282,7 +280,9 @@ const [cdpPort, targetUrl, origin, token, extraHdrsJson, waitMs] = process.argv.
   if (Object.keys(extraHdrs).length > 0) {
     await send('Network.setExtraHTTPHeaders', { headers: extraHdrs });
   }
-  await send('Network.setCookie', { name: 'session', value: token, url: origin, path: '/' });
+  if (token) {
+    await send('Network.setCookie', { name: 'session', value: token, url: origin, path: '/' });
+  }
   await send('Page.navigate', { url: targetUrl });
   await new Promise(r => setTimeout(r, Number(waitMs)));
   const evalRes = await send('Runtime.evaluate', {
@@ -294,7 +294,7 @@ const [cdpPort, targetUrl, origin, token, extraHdrsJson, waitMs] = process.argv.
 })().catch(err => { console.error(err); process.exit(1); });
 """
         proc = subprocess.run(
-            ["node", "-e", node_script, str(cdp_port), url, origin, session_cookie, json.dumps(extra_headers or {}), str(virtual_time_budget_ms)],
+            ["node", "-e", node_script, str(cdp_port), url, origin, session_cookie or "", json.dumps(extra_headers or {}), str(virtual_time_budget_ms)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -442,13 +442,20 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             ).strip()
             cls.containers.append(cls.tkt_cid)
 
+            cls.adm_name = f"{cls.net_name}-admin"
+            cls.adm_cid = subprocess.check_output(
+                ["podman", "run", "-d", "--rm", "--name", cls.adm_name, *common_v2_env, "-e", "ADMIN_PORT=3008", ADMIN_IMAGE],
+                text=True,
+            ).strip()
+            cls.containers.append(cls.adm_cid)
+
             # 4. Start TWO instances of the exact same immutable client image with DIFFERENT runtime configs
             cls.client_a_port = free_port()
             cls.client_a_cfg = {
                 "BASE_URL": "https://staging.spearmint.example",
                 "DASHBOARD_URL": "https://staging.spearmint.example/dashboard",
                 "KNOWLEDGE_BASE_URL": "https://kb-staging.spearmint.example",
-                "API_BASE_URL": "/api/v1",
+                "API_BASE_URL": "/api/v2",
             }
             cls.client_a_cid = subprocess.check_output(
                 [
@@ -460,13 +467,13 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/cache/nginx:rw,noexec,nosuid,size=32m",
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
-                    "-e", f"API_UPSTREAM={cls.id_name}:3004",
                     "-e", f"IDENTITY_UPSTREAM={cls.id_name}:3004",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
                     "-e", f"TICKETS_UPSTREAM={cls.tkt_name}:3005",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
+                    "-e", f"ADMIN_UPSTREAM={cls.adm_name}:3008",
                     "-e", f"BASE_URL={cls.client_a_cfg['BASE_URL']}",
                     "-e", f"DASHBOARD_URL={cls.client_a_cfg['DASHBOARD_URL']}",
                     "-e", f"KNOWLEDGE_BASE_URL={cls.client_a_cfg['KNOWLEDGE_BASE_URL']}",
@@ -482,7 +489,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 "BASE_URL": "https://tickets.barefootcoders.com",
                 "DASHBOARD_URL": "https://tickets.barefootcoders.com/dashboard",
                 "KNOWLEDGE_BASE_URL": "https://help.barefootcoders.com",
-                "API_BASE_URL": "/api/v1",
+                "API_BASE_URL": "/api/v2",
             }
             cls.client_b_cid = subprocess.check_output(
                 [
@@ -494,13 +501,13 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/var/cache/nginx:rw,noexec,nosuid,size=32m",
                     "--tmpfs", "/var/run:rw,noexec,nosuid,size=8m",
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
-                    "-e", f"API_UPSTREAM={cls.id_name}:3004",
                     "-e", f"IDENTITY_UPSTREAM={cls.id_name}:3004",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
                     "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
                     "-e", f"TICKETS_UPSTREAM={cls.tkt_name}:3005",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
+                    "-e", f"ADMIN_UPSTREAM={cls.adm_name}:3008",
                     "-e", f"BASE_URL={cls.client_b_cfg['BASE_URL']}",
                     "-e", f"DASHBOARD_URL={cls.client_b_cfg['DASHBOARD_URL']}",
                     "-e", f"KNOWLEDGE_BASE_URL={cls.client_b_cfg['KNOWLEDGE_BASE_URL']}",
@@ -515,7 +522,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             cls.url_b = f"http://127.0.0.1:{cls.client_b_port}"
             wait_http_200(f"{cls.url_a}/readyz")
             wait_http_200(f"{cls.url_b}/readyz")
-            wait_http_200(f"{cls.url_a}/api/v2/knowledge/public/articles")
+            wait_http_200(f"{cls.url_a}/api/v2/tenancy/resolve")
 
             # 5. Seed test data via Client A's Nginx proxy -> API -> Postgres
             cls._seed_test_data()
@@ -653,11 +660,63 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             cls.bu_beta_sec,
         )
 
-        # Create Knowledge Base content via v2 Knowledge service (2 published, 1 internal draft)
+        # Provision white-label brands & verified CNAME custom domains for Acme & Beta
+        st, _, _ = json_req(
+            f"{cls.url_a}/api/v2/tenancy/clients/{cls.acme_client_id}/brand",
+            method="PUT",
+            extra_headers=cls.iap_admin,
+            payload={
+                "skin": {
+                    "siteName": "Acme Support Center",
+                    "title": "Acme Help Desk",
+                    "subtitle": "Acme-branded guides and public ticket status.",
+                    "primaryColor": "#1d4ed8",
+                    "accentColor": "#3b82f6",
+                },
+            },
+        )
+        assert st == 200, f"Upsert Acme brand failed: {st}"
+
+        for cid, host in ((cls.acme_client_id, "support.acme.com"), (cls.beta_client_id, "help.beta.io")):
+            st, _, dom = json_req(
+                f"{cls.url_a}/api/v2/tenancy/clients/{cid}/domains",
+                method="POST",
+                extra_headers=cls.iap_admin,
+                payload={"hostname": host, "surface": "both"},
+            )
+            assert st == 201 and dom.get("id"), f"Create domain {host} failed: {st} {dom}"
+            st, _, _ = json_req(
+                f"{cls.url_a}/api/v2/tenancy/domains/{dom['id']}/override-verify",
+                method="POST",
+                extra_headers=cls.iap_admin,
+                payload={"reason": "E2E test CNAME verification"},
+            )
+            assert st == 200, f"Override-verify domain {host} failed: {st}"
+
+        # Mark Acme Eng ticket as public=true so it appears on Acme's anonymous public ticket browser
+        st, _, _ = json_req(
+            f"{cls.url_a}/api/v2/tickets/{cls.t_acme_eng}",
+            method="PATCH",
+            extra_headers=cls.iap_admin,
+            payload={"public": True},
+        )
+        assert st == 200, f"Mark Acme Eng ticket public failed: {st}"
+
+        # Approve a SendGrid connector via v2 Admin control plane
+        st, _, conn = json_req(
+            f"{cls.url_a}/api/v2/admin/connectors",
+            method="POST",
+            extra_headers=cls.iap_admin,
+            payload={"channel": "email", "provider": "sendgrid", "displayName": "SendGrid Mail", "enabled": True},
+        )
+        assert st == 201 and conn.get("id"), f"Approve connector failed: {st} {conn}"
+
+        # Create tenant-segregated Knowledge Base content via v2 Knowledge service (Acme: 2 published + 1 draft; Beta: 1 published)
         kb_articles = [
             (
                 "kb_sso",
                 {
+                    "clientId": cls.acme_client_id,
                     "title": "Getting Started with Spearmint SSO",
                     "slug": "getting-started-sso",
                     "tags": ["sso", "oidc", "iap"],
@@ -668,6 +727,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             (
                 "kb_bu",
                 {
+                    "clientId": cls.acme_client_id,
                     "title": "Business Unit Access & Portal Guide",
                     "slug": "business-unit-portal-guide",
                     "tags": ["tenancy", "portal"],
@@ -678,11 +738,23 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             (
                 "kb_draft",
                 {
+                    "clientId": cls.acme_client_id,
                     "title": "Internal Incident Escalation Runbook",
                     "slug": "internal-escalation-runbook",
                     "tags": ["internal", "sev1"],
                     "body": "# Draft Runbook\nConfidential internal escalation matrix.",
                     "published": False,
+                },
+            ),
+            (
+                "kb_beta",
+                {
+                    "clientId": cls.beta_client_id,
+                    "title": "Beta Security Compliance FAQ",
+                    "slug": "getting-started-sso",
+                    "tags": ["security"],
+                    "body": "# Beta FAQ\nBeta LLC exclusive security documentation.",
+                    "published": True,
                 },
             ),
         ]
@@ -789,31 +861,52 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         if not CHROMIUM_BIN:
             self.skipTest("chromium-browser not available")
 
-        # Client A login page -> Help Center link points to staging KB URL
+        # Client A & Client B /auth/login: SSO-only (no local password form!), links to /kb and /public-tickets
         dom_a = dump_dom(f"{self.url_a}/auth/login")
-        self.assertIn(f'href="{self.client_a_cfg["KNOWLEDGE_BASE_URL"]}"', dom_a)
-        self.assertNotIn(self.client_b_cfg["KNOWLEDGE_BASE_URL"], dom_a)
+        self.assertIn("Sign in with SSO", dom_a)
+        self.assertIn('href="/kb"', dom_a)
+        self.assertNotIn('type="password"', dom_a)
 
-        # Client B login page (same image!) -> Help Center link points to prod KB URL
-        dom_b = dump_dom(f"{self.url_b}/auth/login")
-        self.assertIn(f'href="{self.client_b_cfg["KNOWLEDGE_BASE_URL"]}"', dom_b)
-        self.assertNotIn(self.client_a_cfg["KNOWLEDGE_BASE_URL"], dom_b)
-
-        # Authenticated Admin on Client A: /knowledge-base (backed by v2 Knowledge) shows published articles & hides draft
-        kb_payload = json.loads(
+        # White-label CNAME public KB surface in Chromium (support.acme.com -> Acme brand + Acme articles, NOT Beta's!)
+        acme_kb = json.loads(
             dump_dom(
-                f"{self.url_a}/knowledge-base",
+                f"{self.url_a}/kb",
+                virtual_time_budget_ms=2500,
+                extra_headers={"X-Forwarded-Host": "support.acme.com"},
+            )
+        )
+        self.assertEqual(acme_kb["cfg"], self.client_a_cfg)
+        self.assertIn("Acme Support Center", acme_kb["html"])
+        self.assertIn("Getting Started with Spearmint SSO", acme_kb["html"])
+        self.assertIn("Business Unit Access &amp; Portal Guide", acme_kb["html"])
+        self.assertNotIn("Internal Incident Escalation Runbook", acme_kb["html"])
+        self.assertNotIn("Beta Security Compliance FAQ", acme_kb["html"])
+
+        # White-label CNAME anonymous public tickets surface in Chromium (support.acme.com -> Acme public ticket only!)
+        acme_pub_tkt = json.loads(
+            dump_dom(
+                f"{self.url_a}/public-tickets",
+                virtual_time_budget_ms=2500,
+                extra_headers={"X-Forwarded-Host": "support.acme.com"},
+            )
+        )
+        self.assertIn("Acme VPN outage in us-central1", acme_pub_tkt["html"])
+        self.assertNotIn("Beta SOC2 audit evidence request", acme_pub_tkt["html"])
+
+        # Authenticated Admin on Client A: /admin/platform (backed by v2 Admin + Tenancy + Integrations)
+        admin_plat = json.loads(
+            dump_dom(
+                f"{self.url_a}/admin/platform",
                 virtual_time_budget_ms=2500,
                 session_cookie=self.tok_admin,
                 extra_headers=self.iap_admin,
             )
         )
-        self.assertEqual(kb_payload["cfg"], self.client_a_cfg)
-        self.assertIn("Getting Started with Spearmint SSO", kb_payload["html"])
-        self.assertIn("Business Unit Access &amp; Portal Guide", kb_payload["html"])
-        self.assertNotIn("Internal Incident Escalation Runbook", kb_payload["html"])
+        self.assertIn("Platform Control Plane", admin_plat["html"])
+        self.assertIn("SendGrid Mail", admin_plat["html"])
+        self.assertIn("support.acme.com", admin_plat["html"])
 
-        # Authenticated Admin on Client A: /admin/knowledge-base (backed by v2 Knowledge) shows ALL 3 articles (including draft)
+        # Authenticated Admin on Client A: /admin/knowledge-base (backed by v2 Knowledge) shows ALL 4 articles across both tenants
         admin_kb = json.loads(
             dump_dom(
                 f"{self.url_a}/admin/knowledge-base",
@@ -824,6 +917,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         )
         self.assertIn("Getting Started with Spearmint SSO", admin_kb["html"])
         self.assertIn("Internal Incident Escalation Runbook", admin_kb["html"])
+        self.assertIn("Beta Security Compliance FAQ", admin_kb["html"])
 
         # Authenticated Admin on Client A: /documents (backed by v2 Knowledge notebooks) renders seeded notebook
         admin_docs = json.loads(
@@ -968,26 +1062,44 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             st, _, t_res = json_req(f"{self.url_a}/api/v2/tickets/{tid}", extra_headers=self.iap_admin)
             self.assertEqual(st, 200, f"Admin failed to read v2 ticket {tid}: {t_res}")
 
-        # Public v2 KB shows only published articles and slug lookup works; hides draft
-        st, _, pub_all = json_req(f"{self.url_a}/api/v2/knowledge/public/articles")
+        # Public v2 KB & Public v2 Tickets: fail-closed 404 on unmapped host, CNAME-segregated on Acme vs Beta!
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/knowledge/public/articles")[0], 404)
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/public")[0], 404)
+
+        acme_cname = {"X-Forwarded-Host": "support.acme.com"}
+        beta_cname = {"X-Forwarded-Host": "help.beta.io"}
+
+        st, _, pub_all = json_req(f"{self.url_a}/api/v2/knowledge/public/articles", extra_headers=acme_cname)
         self.assertEqual(st, 200)
         pub_slugs = {a["slug"] for a in pub_all.get("items", [])}
         self.assertEqual(pub_slugs, {"getting-started-sso", "business-unit-portal-guide"})
+        self.assertTrue(all(a["clientId"] == self.acme_client_id for a in pub_all.get("items", [])))
 
-        st, _, pub_one = json_req(f"{self.url_a}/api/v2/knowledge/public/articles/getting-started-sso")
+        st, _, beta_pub = json_req(f"{self.url_a}/api/v2/knowledge/public/articles/getting-started-sso", extra_headers=beta_cname)
         self.assertEqual(st, 200)
-        self.assertEqual(pub_one["slug"], "getting-started-sso")
+        self.assertEqual(beta_pub["clientId"], self.beta_client_id)
+        self.assertIn("Beta LLC", beta_pub["body"])
 
-        self.assertEqual(json_req(f"{self.url_a}/api/v2/knowledge/public/articles/internal-escalation-runbook")[0], 404)
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/knowledge/public/articles/internal-escalation-runbook", extra_headers=acme_cname)[0], 404)
 
-        # Admin v2 KB endpoint exposes all 3 articles (including draft); external users get 403
+        # Public tickets: Acme CNAME sees Acme's public ticket (PII stripped); Beta CNAME sees 0 and 404 on Acme's ID
+        st, _, acme_pub_tkts = json_req(f"{self.url_a}/api/v2/tickets/public", extra_headers=acme_cname)
+        self.assertEqual(st, 200)
+        self.assertEqual([t["id"] for t in acme_pub_tkts.get("items", [])], [self.t_acme_eng])
+        self.assertNotIn("requesterEmail", acme_pub_tkts["items"][0])
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/public", extra_headers=beta_cname)[2]["items"], [])
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/tickets/public/{self.t_acme_eng}", extra_headers=beta_cname)[0], 404)
+
+        # v2 Admin control plane: admin gets 200, external user gets 403
+        st, _, plat = json_req(f"{self.url_a}/api/v2/admin/platform", extra_headers=self.iap_admin)
+        self.assertEqual(st, 200)
+        self.assertFalse(plat["infrastructure"]["localLoginEnabled"])
+        self.assertEqual(json_req(f"{self.url_a}/api/v2/admin/platform", extra_headers=self._iap_headers("alice@acme.com"))[0], 403)
+
+        # Admin v2 KB endpoint exposes all 4 articles across both tenants (including draft); external users get 403
         st, _, adm_kb = json_req(f"{self.url_a}/api/v2/knowledge/articles", extra_headers=self.iap_admin)
         self.assertEqual(st, 200)
-        adm_slugs = {a["slug"] for a in adm_kb.get("items", [])}
-        self.assertEqual(
-            adm_slugs,
-            {"getting-started-sso", "business-unit-portal-guide", "internal-escalation-runbook"},
-        )
+        self.assertEqual(len(adm_kb.get("items", [])), 4)
         self.assertEqual(
             json_req(f"{self.url_a}/api/v2/knowledge/articles", extra_headers=self._iap_headers("alice@acme.com"))[0],
             403,

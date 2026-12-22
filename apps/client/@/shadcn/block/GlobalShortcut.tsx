@@ -55,20 +55,25 @@ export default function GlobalShortcut() {
   ];
 
   async function GlobalTicketSearch() {
-    const res = await fetch(`/api/v1/tickets/search`, {
-      method: "POST",
+    const token = getCookie("session");
+    const res = await fetch(`/api/v2/tickets`, {
+      method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ query }),
-    }).then((res) => res.json());
+    }).then((r) => r.json());
 
-    console.log(res);
-
-    if (res.success) {
-      setTickets(res.tickets);
-    }
+    const items = res.items || [];
+    const q = query.trim().toLowerCase();
+    setTickets(
+      items.filter(
+        (t: any) =>
+          (t.title || "").toLowerCase().includes(q) ||
+          (t.detail || "").toLowerCase().includes(q) ||
+          String(t.number || "").includes(q)
+      )
+    );
   }
 
   useEffect(() => {

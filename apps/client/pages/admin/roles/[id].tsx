@@ -17,68 +17,67 @@ export default function UpdateRole() {
   const router = useRouter();
   const { id } = router.query;
 
-  // New function to fetch role data
   const fetchRoleData = async () => {
     if (!id) return;
 
     try {
-      const response = await fetch(`/api/v1/role/${id}`, {
+      const token = getCookie("session");
+      const response = await fetch(`/api/v2/identity/roles`, {
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${getCookie("session")}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
       const data = await response.json();
-      if (data.success) {
-        setRoleName(data.role.name);
-        setSelectedPermissions(data.role.permissions);
-        setSelectedUsers(data.role.users.map((u: any) => u.id));
+      const role = (data.items || []).find((r: any) => r.id === id);
+      if (role) {
+        setRoleName(role.name);
+        setSelectedPermissions(role.permissions || []);
+        setSelectedUsers((role.users || []).map((u: any) => u.id));
       }
     } catch (error) {
       console.error("Error fetching role:", error);
     }
   };
 
-  // Add this function
   const fetchUsers = async () => {
     setIsLoading(true);
     try {
-      const response = await fetch('/api/v1/users/all', {
+      const token = getCookie("session");
+      const response = await fetch("/api/v2/identity/users", {
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${getCookie("session")}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
       const data = await response.json();
-      if (data.success) {
-        setUsers(data.users);
-      }
+      setUsers(data.items || []);
     } catch (error) {
       console.error("Error fetching users:", error);
     }
     setIsLoading(false);
   };
 
-  // Modified to handle role update instead of creation
   const handleUpdateRole = async () => {
     if (!roleName || !id) return;
 
-    await fetch(`/api/v1/role/${id}/update`, {
-      method: "PUT",
+    const token = getCookie("session");
+    const res = await fetch(`/api/v2/identity/roles/${encodeURIComponent(String(id))}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
         name: roleName,
         permissions: selectedPermissions,
-        users: selectedUsers,
+        userIds: selectedUsers,
       }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success) {
-          router.push("/admin/roles");
-        }
-      });
+    });
+    if (res.ok) {
+      router.push("/admin/roles");
+    }
   };
 
   // Load role data when component mounts

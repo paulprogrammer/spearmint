@@ -113,15 +113,21 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
 
   const fetchTicketById = async () => {
     const id = router.query.id;
-    const res = await fetch(`/api/v1/ticket/${id}`, {
+    const isPortal = Boolean(user?.external_user);
+    const url = isPortal
+      ? `/api/v2/tickets/portal/${encodeURIComponent(String(id))}`
+      : `/api/v2/tickets/${encodeURIComponent(String(id))}`;
+    const res = await fetch(url, {
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     });
 
     hasAccess(res);
 
-    return res.json();
+    const ticket = await res.json();
+    return { ticket };
   };
 
   const { data, isLoading, isError, isSuccess, refetch } = useQuery({
@@ -205,28 +211,30 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
 
   async function update() {
     if (data && data.ticket && data.ticket.locked) return;
+    if (!id) return;
 
-    const res = await fetch(`/api/v1/ticket/update`, {
-      method: "PUT",
+    const rawPri = priority?.value ? String(priority.value).toLowerCase() : undefined;
+    const v2Priority = rawPri === "medium" ? "normal" : rawPri;
+    const resp = await fetch(`/api/v2/tickets/${encodeURIComponent(String(id))}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        id,
-        detail: JSON.stringify(debouncedValue),
-        note,
-        title: debounceTitle,
-        priority: priority?.value,
-        status: ticketStatus?.value,
+        detail: debouncedValue !== undefined ? JSON.stringify(debouncedValue) : undefined,
+        title: debounceTitle || undefined,
+        priority: v2Priority,
       }),
-    }).then((res) => res.json());
+    });
 
-    if (!res.success) {
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Failed to update ticket",
+        description: err.detail || err.title || "Failed to update ticket",
       });
       return;
     }
@@ -235,128 +243,107 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
 
   async function updateStatus() {
     if (data && data.ticket && data.ticket.locked) return;
+    if (!id) return;
 
-    const res = await fetch(`/api/v1/ticket/status/update`, {
-      method: "PUT",
+    const resp = await fetch(`/api/v2/tickets/${encodeURIComponent(String(id))}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        status: !data.ticket.isComplete,
-        id,
+        isComplete: !data.ticket.isComplete,
       }),
-    }).then((res) => res.json());
+    });
 
-    if (!res.success) {
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Failed to update status",
+        description: err.detail || "Failed to update status",
       });
       return;
     }
     refetch();
   }
 
-  async function hide(hidden) {
-    if (data && data.ticket && data.ticket.locked) return;
-
-    const res = await fetch(`/api/v1/ticket/status/hide`, {
-      method: "PUT",
+  async function hide(isPublic: boolean) {
+    if (!id) return;
+    const resp = await fetch(`/api/v2/tickets/${encodeURIComponent(String(id))}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        hidden,
-        id,
-      }),
-    }).then((res) => res.json());
-
-    if (!res.success) {
+      body: JSON.stringify({ public: !isPublic }),
+    });
+    if (!resp.ok) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Failed to update visibility",
+        description: "Failed to update visibility",
       });
       return;
     }
     refetch();
   }
 
-  async function lock(locked) {
-    const res = await fetch(`/api/v1/ticket/status/lock`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        locked,
-        id,
-      }),
-    }).then((res) => res.json());
-
-    if (!res.success) {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: res.message || "Failed to update lock status",
-      });
-      return;
-    }
-    refetch();
+  async function lock(_locked: boolean) {
+    toast({
+      title: "Not supported",
+      description: "Ticket locking is retired in v2.",
+    });
   }
 
   async function deleteIssue() {
-    await fetch(`/api/v1/ticket/delete`, {
-      method: "POST",
+    if (!id) return;
+    const resp = await fetch(`/api/v2/tickets/${encodeURIComponent(String(id))}`, {
+      method: "DELETE",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        id,
-      }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success) {
-          toast({
-            variant: "default",
-            title: "Issue Deleted",
-            description: "The issue has been deleted",
-          });
-          router.push("/issues");
-        }
+    });
+    if (resp.ok) {
+      toast({
+        variant: "default",
+        title: "Issue Deleted",
+        description: "The issue has been deleted",
       });
+      router.push("/issues");
+    }
   }
 
   async function addComment(): Promise<boolean> {
     if (data && data.ticket && data.ticket.locked) return false;
+    if (!id) return false;
 
     const text = String(comment || "").trim();
     if (!text) return true;
 
-    const res = await fetch(`/api/v1/ticket/comment`, {
+    const isPortal = Boolean(user?.external_user);
+    const url = isPortal
+      ? `/api/v2/tickets/portal/${encodeURIComponent(String(id))}/comments`
+      : `/api/v2/tickets/${encodeURIComponent(String(id))}/comments`;
+    const resp = await fetch(url, {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        text,
-        id,
-        public: false,
-      }),
-    }).then((res) => res.json());
+      body: JSON.stringify(isPortal ? { text } : { text, public: true }),
+    });
 
-    if (!res.success) {
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Failed to add comment",
+        description: err.detail || "Failed to add comment",
       });
       return false;
     }
@@ -364,93 +351,70 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
     return true;
   }
 
-  async function deleteComment(id: string) {
-    await fetch(`/api/v1/ticket/comment/delete`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ id }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success) {
-          refetch();
-        } else {
-          toast({
-            variant: "destructive",
-            title: "Error",
-            description: "Failed to delete comment",
-          });
-        }
-      });
+  async function deleteComment(_cid: string) {
+    toast({
+      title: "Comment audit trail",
+      description: "Comments are immutable in v2.",
+    });
   }
 
   async function addTime() {
     if (data && data.ticket && data.ticket.locked) return;
+    if (!id) return;
 
-    await fetch(`/api/v1/time/new`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        time: timeSpent,
-        ticket: id,
-        title: timeReason,
-        user: user.id,
-      }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success) {
-          setTimeEdit(false);
-          refetch();
-          toast({
-            variant: "default",
-            title: "Time Added",
-            description: "Time has been added to the ticket",
-          });
-        }
+    const resp = await fetch(
+      `/api/v2/tickets/${encodeURIComponent(String(id))}/time-entries`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          minutes: Number(timeSpent) || 1,
+          title: timeReason || "Support work",
+        }),
+      }
+    );
+    if (resp.ok) {
+      setTimeEdit(false);
+      refetch();
+      toast({
+        variant: "default",
+        title: "Time Added",
+        description: "Time has been added to the ticket",
       });
+    }
   }
 
   async function fetchUsers() {
-    const res = await fetch(`/api/v1/users/all`, {
+    const resp = await fetch(`/api/v2/identity/users`, {
       method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-    }).then((res) => res.json());
-
-    if (!res.success) {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: res.message || "Failed to fetch users",
-      });
-      return;
-    }
-
-    if (res.users) {
-      setUsers(res.users);
+    });
+    if (!resp.ok) return;
+    const res = await resp.json();
+    if (res.items) {
+      setUsers(res.items);
     }
   }
 
   async function fetchClients() {
-    const res = await fetch(`/api/v1/clients/all`, {
+    const resp = await fetch(`/api/v2/tenancy/clients`, {
       method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-    }).then((res) => res.json());
+    });
+    const res = resp.ok ? await resp.json() : null;
 
-    if (res?.success && Array.isArray(res.clients)) {
-      const buOptions = res.clients.flatMap((c: any) =>
+    if (res && Array.isArray(res.items)) {
+      const buOptions = res.items.flatMap((c: any) =>
         (c.businessUnits || [])
           .filter((bu: any) => bu.active !== false)
           .map((bu: any) => ({
@@ -462,67 +426,38 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
       return;
     }
 
-    // Don't hard-fail the ticket view if client list isn't available.
     setClients([]);
   }
 
   async function subscribe() {
-    if (data && data.ticket && data.ticket.locked) return;
-
-    const following = Array.isArray(data?.ticket?.following)
-      ? (data.ticket.following as string[])
-      : [];
-    const isFollowing = following.includes(user.id);
-    const action = isFollowing ? "unsubscribe" : "subscribe";
-
-    const res = await fetch(`/api/v1/ticket/${action}/${id}`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }).then((res) => res.json());
-
-    if (!res.success) {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: res.message || `Failed to ${action} to issue`,
-      });
-      return;
-    }
-
     toast({
-      title: isFollowing ? "Unsubscribed" : "Subscribed",
-      description: isFollowing
-        ? "You will no longer receive updates"
-        : "You will now receive updates",
+      title: "Notifications",
+      description: "Ticket notifications are managed via v2 integrations.",
       duration: 3000,
     });
-
-    refetch();
   }
 
   async function transferTicket() {
     if (data && data.ticket && data.ticket.locked) return;
-    if (n === undefined) return;
+    if (n === undefined || !id) return;
 
-    const res = await fetch(`/api/v1/ticket/transfer`, {
-      method: "POST",
+    const resp = await fetch(`/api/v2/tickets/${encodeURIComponent(String(id))}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        user: n ? n.id : undefined,
-        id,
+        assignedToId: n ? n.id : null,
       }),
-    }).then((res) => res.json());
+    });
 
-    if (!res.success) {
+    if (!resp.ok) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Failed to transfer ticket",
+        description: "Failed to transfer ticket",
       });
       return;
     }
@@ -533,25 +468,28 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
 
   async function transferClient() {
     if (data && data.ticket && data.ticket.locked) return;
-    if (assignedClient === undefined) return;
+    if (assignedClient === undefined || !id) return;
 
-    const res = await fetch(`/api/v1/ticket/transfer/business-unit`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        businessUnitId: assignedClient ? assignedClient.id : null,
-        id,
-      }),
-    }).then((res) => res.json());
+    const resp = await fetch(
+      `/api/v2/tickets/${encodeURIComponent(String(id))}/business-unit`,
+      {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          businessUnitId: assignedClient ? assignedClient.id : null,
+        }),
+      }
+    );
 
-    if (!res.success) {
+    if (!resp.ok) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Failed to transfer client",
+        description: "Failed to transfer business unit",
       });
       return;
     }
@@ -670,21 +608,7 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
     setEnterToSend(localStorage.getItem("ticket_enter_to_send") === "true");
   }, []);
 
-  // When viewing a ticket, mark all notifications for this ticket as read
-  useEffect(() => {
-    if (!id || !token) return;
-    const ticketId = String(id);
-    fetch(`/api/v1/user/notifications/ticket/read`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ ticketId }),
-    }).catch(() => {
-      // best-effort; ignore failures
-    });
-  }, [id, token]);
+  // Notifications read state is managed via /api/v2/integrations/notifications/{id}/read
 
   useEffect(() => {
     if (!messagesRef.current) return;
@@ -770,13 +694,14 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
   // Ticket details are shown in a read-only frame below.
 
   async function updateTicketStatus(e: any, ticket: any) {
-    await fetch(`/api/v1/ticket/status/update`, {
-      method: "PUT",
+    await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ id: ticket.id, status: !ticket.isComplete }),
+      body: JSON.stringify({ isComplete: !ticket.isComplete }),
     })
       .then((res) => res.json())
       .then(() => {
@@ -789,18 +714,17 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
       });
   }
 
-  // Add these new functions
   async function updateTicketAssignee(ticketId: string, user: any) {
     try {
-      const response = await fetch(`/api/v1/ticket/transfer`, {
-        method: "POST",
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
+        method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          user: user ? user.id : undefined,
-          id: ticketId,
+          assignedToId: user ? user.id : null,
         }),
       });
 
@@ -824,23 +748,21 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
 
   async function updateTicketPriority(ticket: any, priority: string) {
     try {
-      const response = await fetch(`/api/v1/ticket/update`, {
-        method: "PUT",
+      const v2Priority =
+        priority.toLowerCase() === "medium" ? "normal" : priority.toLowerCase();
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+        method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          id: ticket.id,
-          detail: ticket.detail,
-          note: ticket.note,
-          title: ticket.title,
-          priority: priority,
-          status: ticket.status,
+          priority: v2Priority,
         }),
-      }).then((res) => res.json());
+      });
 
-      if (!response.success) throw new Error("Failed to update priority");
+      if (!response.ok) throw new Error("Failed to update priority");
 
       toast({
         title: "Priority updated",
@@ -2183,10 +2105,7 @@ function renderInlineMarkdown(input: string) {
     /!\[([^\]]*)\]\(([^)]+)\)/g,
     (_m, alt, url) => {
       const safeUrl = String(url).trim();
-      if (
-        !safeUrl.startsWith("/api/v2/storage/files/") &&
-        !safeUrl.startsWith("/api/v1/storage/ticket-file/")
-      ) {
+      if (!safeUrl.startsWith("/api/v2/storage/files/")) {
         return _m;
       }
       const safeAlt = String(alt || "");

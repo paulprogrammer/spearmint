@@ -3,11 +3,12 @@ import "@radix-ui/themes/styles.css";
 import "../styles/globals.css";
 
 import React, { Suspense, lazy } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Theme } from "@radix-ui/themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 
+import { BrandProvider } from "../store/brand";
 import { SessionProvider, useUser } from "../store/session";
 import PortalLayout from "../layouts/portalLayout";
 import Settings from "../layouts/settings";
@@ -16,15 +17,13 @@ import { Toaster } from "@/shadcn/ui/toaster";
 
 const queryClient = new QueryClient();
 
-// Auth & Public pages
+// Auth & Public White-Label pages (CNAME-scoped KB & public ticket browsing)
 const LoginPage = lazy(() => import("../pages/auth/login"));
 const OidcPage = lazy(() => import("../pages/auth/oidc"));
-const OauthPage = lazy(() => import("../pages/auth/oauth"));
-const RegisterPage = lazy(() => import("../pages/auth/register"));
-const ForgotPasswordPage = lazy(() => import("../pages/auth/forgot-password"));
-const ResetPasswordPage = lazy(() => import("../pages/auth/reset-password"));
-const SubmitPage = lazy(() => import("../pages/submit"));
-const OnboardingPage = lazy(() => import("../pages/onboarding"));
+const PublicKnowledgeBasePage = lazy(() => import("../pages/kb/index"));
+const PublicKnowledgeBaseArticlePage = lazy(() => import("../pages/kb/[slug]"));
+const PublicTicketsPage = lazy(() => import("../pages/public-tickets/index"));
+const PublicTicketDetailPage = lazy(() => import("../pages/public-tickets/[id]"));
 const NotFoundPage = lazy(() => import("../pages/404"));
 
 // Staff Dashboard & Core pages
@@ -40,36 +39,23 @@ const DocumentsIndexPage = lazy(() => import("../pages/documents/index"));
 const DocumentDetailPage = lazy(() => import("../pages/documents/[id]"));
 const KnowledgeBaseIndexPage = lazy(() => import("../pages/knowledge-base/index"));
 const KnowledgeBaseDetailPage = lazy(() => import("../pages/knowledge-base/[id]"));
-const QueueDetailPage = lazy(() => import("../pages/queue/[id]"));
 
 // Staff Settings pages
 const SettingsIndexPage = lazy(() => import("../pages/settings/index"));
 const SettingsFlagsPage = lazy(() => import("../pages/settings/flags"));
-const SettingsNotificationsPage = lazy(() => import("../pages/settings/notifications"));
-const SettingsPasswordPage = lazy(() => import("../pages/settings/password"));
-const SettingsSessionsPage = lazy(() => import("../pages/settings/sessions"));
 
-// Admin pages
+// Admin pages (Provider Console)
 const AdminIndexPage = lazy(() => import("../pages/admin/index"));
-const AdminAuthenticationPage = lazy(() => import("../pages/admin/authentication"));
+const AdminPlatformPage = lazy(() => import("../pages/admin/platform"));
 const AdminClientsIndexPage = lazy(() => import("../pages/admin/clients/index"));
 const AdminClientsNewPage = lazy(() => import("../pages/admin/clients/new"));
 const AdminClientDetailPage = lazy(() => import("../pages/admin/clients/[id]"));
-const AdminEmailQueuesIndexPage = lazy(() => import("../pages/admin/email-queues/index"));
-const AdminEmailQueuesNewPage = lazy(() => import("../pages/admin/email-queues/new"));
-const AdminEmailQueuesOauthPage = lazy(() => import("../pages/admin/email-queues/oauth"));
 const AdminKnowledgeBasePage = lazy(() => import("../pages/admin/knowledge-base"));
-const AdminKnowledgeBaseBrandingPage = lazy(() => import("../pages/admin/knowledge-base-branding"));
-const AdminLogsPage = lazy(() => import("../pages/admin/logs"));
 const AdminRolesIndexPage = lazy(() => import("../pages/admin/roles/index"));
 const AdminRolesNewPage = lazy(() => import("../pages/admin/roles/new"));
 const AdminRoleDetailPage = lazy(() => import("../pages/admin/roles/[id]"));
-const AdminSmtpIndexPage = lazy(() => import("../pages/admin/smtp/index"));
-const AdminSmtpOauthPage = lazy(() => import("../pages/admin/smtp/oauth"));
-const AdminSmtpTemplateDetailPage = lazy(() => import("../pages/admin/smtp/templates/[id]"));
 const AdminTicketsPage = lazy(() => import("../pages/admin/tickets"));
 const AdminUsersInternalIndexPage = lazy(() => import("../pages/admin/users/internal/index"));
-const AdminUsersInternalNewPage = lazy(() => import("../pages/admin/users/internal/new"));
 const AdminWebhooksPage = lazy(() => import("../pages/admin/webhooks"));
 
 // Portal pages
@@ -82,9 +68,6 @@ const PortalIssueDetailPage = lazy(() => import("../pages/portal/issue/[id]"));
 const PortalNotificationsPage = lazy(() => import("../pages/portal/notifications"));
 const PortalProfilePage = lazy(() => import("../pages/portal/profile"));
 const PortalSettingsFlagsPage = lazy(() => import("../pages/portal/settings/flags"));
-const PortalSettingsNotificationsPage = lazy(() => import("../pages/portal/settings/notifications"));
-const PortalSettingsPasswordPage = lazy(() => import("../pages/portal/settings/password"));
-const PortalSettingsSessionsPage = lazy(() => import("../pages/portal/settings/sessions"));
 
 function PageFallback() {
   return (
@@ -112,15 +95,14 @@ function AppRoutes() {
   return (
     <Suspense fallback={<PageFallback />}>
       <Routes>
-        {/* Auth & Public */}
+        {/* Auth & Public White-Label Surface */}
         <Route path="/auth/login" element={<LoginPage />} />
         <Route path="/auth/oidc" element={<OidcPage />} />
-        <Route path="/auth/oauth" element={<OauthPage />} />
-        <Route path="/auth/register" element={<RegisterPage />} />
-        <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/submit" element={<SubmitPage />} />
-        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route path="/kb" element={<PublicKnowledgeBasePage />} />
+        <Route path="/kb/:slug" element={<PublicKnowledgeBaseArticlePage />} />
+        <Route path="/public-tickets" element={<PublicTicketsPage />} />
+        <Route path="/public-tickets/:id" element={<PublicTicketDetailPage />} />
+        <Route path="/submit" element={<Navigate to="/auth/login" replace />} />
 
         {/* Staff Core */}
         <Route path="/" element={<HomePage />} />
@@ -135,36 +117,23 @@ function AppRoutes() {
         <Route path="/documents/:id" element={<DocumentDetailPage />} />
         <Route path="/knowledge-base" element={<KnowledgeBaseIndexPage />} />
         <Route path="/knowledge-base/:id" element={<KnowledgeBaseDetailPage />} />
-        <Route path="/queue/:id" element={<QueueDetailPage />} />
 
         {/* Staff Settings */}
         <Route path="/settings" element={<SettingsIndexPage />} />
         <Route path="/settings/flags" element={<SettingsFlagsPage />} />
-        <Route path="/settings/notifications" element={<SettingsNotificationsPage />} />
-        <Route path="/settings/password" element={<SettingsPasswordPage />} />
-        <Route path="/settings/sessions" element={<SettingsSessionsPage />} />
 
-        {/* Admin */}
+        {/* Admin (Provider Control Plane) */}
         <Route path="/admin" element={<AdminIndexPage />} />
-        <Route path="/admin/authentication" element={<AdminAuthenticationPage />} />
+        <Route path="/admin/platform" element={<AdminPlatformPage />} />
         <Route path="/admin/clients" element={<AdminClientsIndexPage />} />
         <Route path="/admin/clients/new" element={<AdminClientsNewPage />} />
         <Route path="/admin/clients/:id" element={<AdminClientDetailPage />} />
-        <Route path="/admin/email-queues" element={<AdminEmailQueuesIndexPage />} />
-        <Route path="/admin/email-queues/new" element={<AdminEmailQueuesNewPage />} />
-        <Route path="/admin/email-queues/oauth" element={<AdminEmailQueuesOauthPage />} />
         <Route path="/admin/knowledge-base" element={<AdminKnowledgeBasePage />} />
-        <Route path="/admin/knowledge-base-branding" element={<AdminKnowledgeBaseBrandingPage />} />
-        <Route path="/admin/logs" element={<AdminLogsPage />} />
         <Route path="/admin/roles" element={<AdminRolesIndexPage />} />
         <Route path="/admin/roles/new" element={<AdminRolesNewPage />} />
         <Route path="/admin/roles/:id" element={<AdminRoleDetailPage />} />
-        <Route path="/admin/smtp" element={<AdminSmtpIndexPage />} />
-        <Route path="/admin/smtp/oauth" element={<AdminSmtpOauthPage />} />
-        <Route path="/admin/smtp/templates/:id" element={<AdminSmtpTemplateDetailPage />} />
         <Route path="/admin/tickets" element={<AdminTicketsPage />} />
         <Route path="/admin/users/internal" element={<AdminUsersInternalIndexPage />} />
-        <Route path="/admin/users/internal/new" element={<AdminUsersInternalNewPage />} />
         <Route path="/admin/webhooks" element={<AdminWebhooksPage />} />
 
         {/* External Portal */}
@@ -177,9 +146,6 @@ function AppRoutes() {
         <Route path="/portal/notifications" element={<PortalNotificationsPage />} />
         <Route path="/portal/profile" element={<PortalProfilePage />} />
         <Route path="/portal/settings/flags" element={<PortalSettingsFlagsPage />} />
-        <Route path="/portal/settings/notifications" element={<PortalSettingsNotificationsPage />} />
-        <Route path="/portal/settings/password" element={<PortalSettingsPasswordPage />} />
-        <Route path="/portal/settings/sessions" element={<PortalSettingsSessionsPage />} />
 
         {/* Fallback */}
         <Route path="*" element={<NotFoundPage />} />
@@ -192,22 +158,23 @@ export default function App() {
   const location = useLocation();
   const pathname = location.pathname;
 
-  if (pathname.startsWith("/auth") || pathname === "/submit") {
-    return (
-      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <AppRoutes />
-        <Toaster />
-      </ThemeProvider>
-    );
-  }
+  const isPublicSurface =
+    pathname.startsWith("/auth") ||
+    pathname === "/submit" ||
+    pathname === "/kb" ||
+    pathname.startsWith("/kb/") ||
+    pathname === "/public-tickets" ||
+    pathname.startsWith("/public-tickets/");
 
-  if (pathname === "/onboarding") {
+  if (isPublicSurface) {
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <SessionProvider>
-          <AppRoutes />
-          <Toaster />
-        </SessionProvider>
+        <QueryClientProvider client={queryClient}>
+          <BrandProvider>
+            <AppRoutes />
+            <Toaster />
+          </BrandProvider>
+        </QueryClientProvider>
       </ThemeProvider>
     );
   }
@@ -215,18 +182,20 @@ export default function App() {
   if (pathname.includes("/portal")) {
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <SessionProvider>
-          <Theme appearance="inherit">
-            <QueryClientProvider client={queryClient}>
-              <Auth>
-                <PortalLayout>
-                  <AppRoutes />
-                  <Toaster />
-                </PortalLayout>
-              </Auth>
-            </QueryClientProvider>
-          </Theme>
-        </SessionProvider>
+        <QueryClientProvider client={queryClient}>
+          <BrandProvider>
+            <SessionProvider>
+              <Theme appearance="inherit">
+                <Auth>
+                  <PortalLayout>
+                    <AppRoutes />
+                    <Toaster />
+                  </PortalLayout>
+                </Auth>
+              </Theme>
+            </SessionProvider>
+          </BrandProvider>
+        </QueryClientProvider>
       </ThemeProvider>
     );
   }
@@ -234,38 +203,42 @@ export default function App() {
   if (pathname.includes("/settings")) {
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-        <SessionProvider>
-          <Theme appearance="inherit">
-            <QueryClientProvider client={queryClient}>
-              <Auth>
-                <ShadLayout>
-                  <Settings>
-                    <AppRoutes />
-                    <Toaster />
-                  </Settings>
-                </ShadLayout>
-              </Auth>
-            </QueryClientProvider>
-          </Theme>
-        </SessionProvider>
+        <QueryClientProvider client={queryClient}>
+          <BrandProvider>
+            <SessionProvider>
+              <Theme appearance="inherit">
+                <Auth>
+                  <ShadLayout>
+                    <Settings>
+                      <AppRoutes />
+                      <Toaster />
+                    </Settings>
+                  </ShadLayout>
+                </Auth>
+              </Theme>
+            </SessionProvider>
+          </BrandProvider>
+        </QueryClientProvider>
       </ThemeProvider>
     );
   }
 
   return (
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-      <SessionProvider>
-        <Theme appearance="inherit">
-          <QueryClientProvider client={queryClient}>
-            <Auth>
-              <ShadLayout>
-                <AppRoutes />
-                <Toaster />
-              </ShadLayout>
-            </Auth>
-          </QueryClientProvider>
-        </Theme>
-      </SessionProvider>
+      <QueryClientProvider client={queryClient}>
+        <BrandProvider>
+          <SessionProvider>
+            <Theme appearance="inherit">
+              <Auth>
+                <ShadLayout>
+                  <AppRoutes />
+                  <Toaster />
+                </ShadLayout>
+              </Auth>
+            </Theme>
+          </SessionProvider>
+        </BrandProvider>
+      </QueryClientProvider>
     </ThemeProvider>
   );
 }

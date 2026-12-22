@@ -4,13 +4,14 @@ import { toast } from "../hooks/use-toast";
 export function useTicketActions(token: string, refetch: () => void) {
   const updateTicketStatus = async (ticket: Ticket) => {
     try {
-      const response = await fetch(`/api/v1/ticket/status/update`, {
-        method: "PUT",
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+        method: "PATCH",
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ id: ticket.id, status: !ticket.isComplete }),
+        body: JSON.stringify({ isComplete: !ticket.isComplete }),
       });
 
       if (!response.ok) throw new Error('Failed to update status');
@@ -34,15 +35,15 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const updateTicketAssignee = async (ticketId: string, userId?: string) => {
     try {
-      const response = await fetch(`/api/v1/ticket/transfer`, {
-        method: "POST",
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
+        method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          user: userId,
-          id: ticketId,
+          assignedToId: userId || null,
         }),
       });
 
@@ -66,23 +67,18 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const updateTicketPriority = async (ticket: Ticket, priority: string) => {
     try {
-      // API uses "Normal" for middle priority; UI uses low, Medium, high only
-      const apiPriority = priority.toLowerCase() === "medium" ? "Normal" : priority.charAt(0).toUpperCase() + priority.slice(1).toLowerCase();
-      const displayPriority = priority.toLowerCase() === "medium" ? "Medium" : apiPriority;
+      const v2Priority = priority.toLowerCase() === "medium" ? "normal" : priority.toLowerCase();
+      const displayPriority = priority.toLowerCase() === "medium" ? "Medium" : v2Priority;
 
-      const response = await fetch(`/api/v1/ticket/update`, {
-        method: "PUT",
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+        method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          id: ticket.id,
-          detail: ticket.detail,
-          note: ticket.note,
-          title: ticket.title,
-          priority: apiPriority,
-          status: ticket.status,
+          priority: v2Priority,
         }),
       });
 
@@ -106,19 +102,15 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const updateTicketWorkflowStatus = async (ticket: Ticket, status: string) => {
     try {
-      const response = await fetch(`/api/v1/ticket/update`, {
-        method: "PUT",
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+        method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          id: ticket.id,
-          detail: ticket.detail,
-          note: ticket.note,
-          title: ticket.title,
-          priority: ticket.priority,
-          status,
+          isComplete: status === "closed" || status === "resolved",
         }),
       });
 
@@ -142,13 +134,12 @@ export function useTicketActions(token: string, refetch: () => void) {
 
   const deleteTicket = async (ticketId: string) => {
     try {
-      const response = await fetch(`/api/v1/ticket/delete`, {
-        method: "POST",
+      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
+        method: "DELETE",
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ id: ticketId }),
       });
 
       if (!response.ok) throw new Error("Failed to delete ticket");

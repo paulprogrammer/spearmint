@@ -71,8 +71,8 @@ export default defineConfig(({ mode }) => ({
         target: process.env.KNOWLEDGE_URL || "http://localhost:3006",
         changeOrigin: true,
       },
-      "/api/v1": {
-        target: process.env.API_URL || "http://localhost:3001",
+      "/api/v2/admin": {
+        target: process.env.ADMIN_URL || "http://localhost:3008",
         changeOrigin: true,
       },
     },

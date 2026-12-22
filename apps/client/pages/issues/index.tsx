@@ -93,17 +93,17 @@ export default function Tickets() {
   const [users, setUsers] = useState<any[]>([]);
 
   async function fetchUsers() {
-    await fetch(`/api/v1/users/all`, {
+    await fetch(`/api/v2/identity/users`, {
       method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     })
       .then((res) => res.json())
       .then((res) => {
         if (res) {
-          setUsers(res.users);
+          setUsers(res.items || []);
         }
       });
   }

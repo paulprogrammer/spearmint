@@ -12,17 +12,19 @@ export default function Roles() {
   const router = useRouter();
 
   const fetchRoles = async () => {
-    const response = await fetch("/api/v1/roles/all", {
+    const token = getCookie("session");
+    const response = await fetch("/api/v2/identity/roles", {
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     });
     hasAccess(response);
 
     if (hasAccess(response)) {
       const data = await response.json();
-      setRoles(data.roles);
-      setIsAllRolesActive(data.roles_active.roles_active);
+      setRoles(data.items || []);
+      setIsAllRolesActive(true);
       setLoading(false);
     }
   };
@@ -34,10 +36,12 @@ export default function Roles() {
   const handleDeleteRole = async (roleId) => {
     if (!confirm("Are you sure you want to delete this role?")) return;
 
-    await fetch(`/api/v1/role/${roleId}/delete`, {
+    const token = getCookie("session");
+    await fetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
       method: "DELETE",
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     });
 
@@ -45,10 +49,12 @@ export default function Roles() {
   };
 
   const handleToggleRole = async (roleId: string, isActive: boolean) => {
-    await fetch(`/api/v1/role/${roleId}/toggle`, {
+    const token = getCookie("session");
+    await fetch(`/api/v2/identity/roles/${encodeURIComponent(roleId)}`, {
       method: "PATCH",
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ isActive: !isActive }),
@@ -57,21 +63,11 @@ export default function Roles() {
     fetchRoles();
   };
 
-  const handleToggleAllRoles = async (isActive: boolean) => {
-    await fetch(`/api/v1/config/toggle-roles`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ isActive }),
-    });
-
+  const handleToggleAllRoles = async (_isActive: boolean) => {
     toast({
-      title: "Role Status Updated!",
-      description: "Roles have been updated successfully.",
+      title: "RBAC Managed via v2 Identity",
+      description: "Toggle individual roles below.",
     });
-
     fetchRoles();
   };
 

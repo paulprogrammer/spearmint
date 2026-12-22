@@ -29,13 +29,15 @@ import {
 } from "@/shadcn/ui/table";
 
 const fetchALLTIckets = async () => {
-  const res = await fetch(`/api/v1/tickets/all/admin`, {
+  const token = getCookie("session");
+  const res = await fetch(`/api/v2/tickets`, {
+    credentials: "include",
     headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${getCookie("session")}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
-  return res.json();
+  const data = await res.json();
+  return { tickets: data.items || [] };
 };
 
 function DefaultColumnFilter({ column }: any) {

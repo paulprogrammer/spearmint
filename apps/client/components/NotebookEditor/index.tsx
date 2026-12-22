@@ -20,17 +20,18 @@ export default function NotebookEditor() {
     async function fetchNotebook() {
       if (!router.query.id) return;
       setLoading(true);
-      const res = await fetch(`/api/v1/notebooks/note/${router.query.id}`, {
+      const res = await fetch(`/api/v2/knowledge/notebooks`, {
         method: "GET",
+        credentials: "include",
         headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       }).then((r) => r.json());
 
-      if (res?.note) {
-        setTitle(res.note.title || "");
-        setContent(res.note.note || "");
+      const found = (res?.items || []).find((n: any) => n.id === router.query.id);
+      if (found) {
+        setTitle(found.title || "");
+        setContent(found.note || "");
       }
       setLoading(false);
     }
@@ -41,26 +42,25 @@ export default function NotebookEditor() {
     async function save() {
       if (!router.query.id) return;
       setSaving(true);
-      const res = await fetch(
-        `/api/v1/notebooks/note/${router.query.id}/update`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            title: debouncedTitle,
-            content: debouncedContent,
-          }),
-        }
-      ).then((r) => r.json());
+      const resp = await fetch(`/api/v2/knowledge/notebooks`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          title: debouncedTitle || "Untitled",
+          note: debouncedContent || "",
+        }),
+      });
       setSaving(false);
-      if (res?.status) {
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
         toast({
           variant: "destructive",
-          title: "Error -> Unable to update",
-          description: res.message,
+          title: "Error -> Unable to save",
+          description: err.detail || err.title,
         });
       }
     }

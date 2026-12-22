@@ -58,32 +58,31 @@ export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { k
   async function fetchArticle() {
     setLoading(true);
 
-    const res = await fetch(`/api/v1/knowledge-base/${router.query.id}`, {
+    const res = await fetch(`/api/v2/knowledge/articles`, {
       method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     }).then((r) => r.json());
 
-    if (!res.success) {
+    const article = (res.items || []).find((a: any) => a.id === router.query.id);
+    if (!article) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Unable to load article",
+        description: "Unable to load article",
       });
       setLoading(false);
       return;
     }
 
-    const article = res.article;
-
     setTitle(article.title || "");
     setSlug(article.slug || "");
-    setAuthor(article.author || "");
+    setAuthor(article.clientName || "");
     setTags(toCsv(article.tags));
-    setPublished(Boolean(article.public));
-    setBody(article.content || "");
+    setPublished(Boolean(article.published));
+    setBody(article.body || "");
     setLoading(false);
   }
 
@@ -93,53 +92,53 @@ export default function KnowledgeBaseEditor({ kbBaseUrl: initialKbBaseUrl }: { k
     const payload: any = {
       title: debouncedTitle,
       slug: debouncedSlug,
-      author: debouncedAuthor,
-      tags: debouncedTags,
+      tags: (debouncedTags || "").split(",").map((t: string) => t.trim()).filter(Boolean),
       published: debouncedPublished,
       body: debouncedBody,
     };
 
-    const res = await fetch(`/api/v1/knowledge-base/${router.query.id}`, {
-      method: "PUT",
+    const resp = await fetch(`/api/v2/knowledge/articles/${encodeURIComponent(String(router.query.id))}`, {
+      method: "PATCH",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(payload),
-    }).then((r) => r.json());
+    });
 
     setSaving(false);
     setLastSaved(Date.now());
 
-    if (res.status || res.success === false) {
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
       toast({
         variant: "destructive",
         title: "Error",
-        description: res.message || "Unable to update",
+        description: err.detail || err.title || "Unable to update",
       });
     }
   }
 
   async function deleteArticle() {
     if (window.confirm("Do you really want to delete this article?")) {
-      await fetch(`/api/v1/knowledge-base/${router.query.id}`, {
+      const resp = await fetch(`/api/v2/knowledge/articles/${encodeURIComponent(String(router.query.id))}`, {
         method: "DELETE",
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-      })
-        .then((res) => res.json())
-        .then((res) => {
-          if (res.success) {
-            router.push("/knowledge-base");
-          } else {
-            toast({
-              variant: "destructive",
-              title: "Error",
-              description: res.message,
-            });
-          }
+      });
+      if (resp.ok) {
+        router.push("/knowledge-base");
+      } else {
+        const err = await resp.json().catch(() => ({}));
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: err.detail || "Unable to delete article",
         });
+      }
     }
   }
 

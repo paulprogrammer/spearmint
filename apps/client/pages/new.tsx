@@ -45,34 +45,34 @@ export default function CreateTicket() {
   );
 
   const fetchClients = async () => {
-    await fetch(`/api/v1/clients/all`, {
+    await fetch(`/api/v2/tenancy/clients`, {
       method: "GET",
+      credentials: "include",
       headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     })
       .then((res) => res.json())
       .then((res) => {
         if (res) {
-          setOptions(res.clients);
+          setOptions(res.items || []);
         }
       });
   };
 
   async function fetchUsers() {
     try {
-      await fetch(`/api/v1/users/all`, {
+      await fetch(`/api/v2/identity/users`, {
         method: "GET",
+        credentials: "include",
         headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       })
         .then((res) => res.json())
         .then((res) => {
           if (res) {
-            setUsers(res.users);
+            setUsers(res.items || []);
           }
         });
     } catch (error) {
@@ -104,34 +104,30 @@ export default function CreateTicket() {
       return;
     }
 
-    await fetch(`/api/v1/ticket/create`, {
+    const v2Priority =
+      (priority || "normal").toLowerCase() === "medium"
+        ? "normal"
+        : (priority || "normal").toLowerCase();
+    await fetch(`/api/v2/tickets`, {
       method: "POST",
+      credentials: "include",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        name: trimmedName,
+        requesterName: trimmedName,
         title: trimmedTitle,
-        company: companyId || undefined,
-        email: trimmedEmail,
+        businessUnitId: companyId || undefined,
+        requesterEmail: trimmedEmail,
         detail: issue,
-        priority,
-        engineer: engineerId
-          ? users?.find((user: any) => user.id === engineerId)
-          : undefined,
-        type: selectedType,
-        createdBy: {
-          id: user.id,
-          name: user.name,
-          role: user.role,
-          email: user.email,
-        },
+        priority: v2Priority,
+        assignedToId: engineerId || undefined,
       }),
     })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success === true) {
+      .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
+      .then(({ ok, data: res }) => {
+        if (ok && res.id) {
           toast({
             variant: "default",
             title: "Success",

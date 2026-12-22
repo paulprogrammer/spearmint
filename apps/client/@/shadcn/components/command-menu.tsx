@@ -57,13 +57,14 @@ export function CommandMenu() {
   const { data: ticketsData, refetch } = useQuery({
     queryKey: ["tickets"],
     queryFn: async () => {
-      const response = await fetch("/api/v1/tickets/all", {
+      const response = await fetch("/api/v2/tickets", {
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
       const data = await response.json();
-      return data.tickets;
+      return data.items || [];
     },
     enabled: open, // Only fetch when command menu is open
   });
@@ -71,13 +72,14 @@ export function CommandMenu() {
   const { data: usersData } = useQuery({
     queryKey: ["users"],
     queryFn: async () => {
-      const response = await fetch("/api/v1/users/all", {
+      const response = await fetch("/api/v2/identity/users", {
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
       const data = await response.json();
-      return data.users;
+      return data.items || [];
     },
     enabled: open, // Only fetch when command menu is open
   });

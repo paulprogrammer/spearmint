@@ -1,3 +1,8 @@
+map $http_x_forwarded_host $forwarded_host {
+    default $http_x_forwarded_host;
+    ""      $http_host;
+}
+
 server {
     listen 3000;
     server_name _;
@@ -31,7 +36,7 @@ server {
     }
     location = /healthz/deep {
         access_log off;
-        proxy_pass http://${API_UPSTREAM}/healthz/deep;
+        proxy_pass http://${IDENTITY_UPSTREAM}/healthz/deep;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
@@ -42,7 +47,7 @@ server {
         proxy_pass http://${IDENTITY_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
@@ -53,7 +58,7 @@ server {
         proxy_pass http://${TICKETS_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
@@ -64,7 +69,7 @@ server {
         proxy_pass http://${STORAGE_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
@@ -76,7 +81,7 @@ server {
         proxy_pass http://${TENANCY_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
@@ -87,7 +92,7 @@ server {
         proxy_pass http://${INTEGRATIONS_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
@@ -98,22 +103,21 @@ server {
         proxy_pass http://${KNOWLEDGE_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
     }
 
-    # Proxy API requests to the separate Pepperminto API service when accessed via Nginx
-    location /api/v1/ {
-        proxy_pass http://${API_UPSTREAM};
+    # Proxy v2 Admin control plane service (disable at edge Ingress on tenant CNAME hosts)
+    location /api/v2/admin/ {
+        proxy_pass http://${ADMIN_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Real-IP $remote_addr;
-        client_max_body_size 50m;
     }
 
     # Runtime configuration rendered at container startup from environment variables

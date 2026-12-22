@@ -21,24 +21,23 @@ export default function Roles() {
   const handleAddRole = async () => {
     if (!roleName) return;
 
-    await fetch("/api/v1/role/create", {
+    const token = getCookie("session");
+    const res = await fetch("/api/v2/identity/roles", {
       method: "POST",
+      credentials: "include",
       headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
         name: roleName,
         permissions: selectedPermissions,
-        users: selectedUsers,
+        userIds: selectedUsers,
       }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success) {
-          router.push("/admin/roles");
-        }
-      });
+    });
+    if (res.ok) {
+      router.push("/admin/roles");
+    }
   };
 
   const handleSelectCategory = (category: string, isSelected: boolean) => {
@@ -74,15 +73,15 @@ export default function Roles() {
   const fetchUsers = async () => {
     setIsLoading(true);
     try {
-      const response = await fetch("/api/v1/users/all", {
+      const token = getCookie("session");
+      const response = await fetch("/api/v2/identity/users", {
+        credentials: "include",
         headers: {
-          Authorization: `Bearer ${getCookie("session")}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
       const data = await response.json();
-      if (data.success) {
-        setUsers(data.users);
-      }
+      setUsers(data.items || []);
     } catch (error) {
       console.error("Error fetching users:", error);
     }

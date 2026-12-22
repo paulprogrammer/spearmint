@@ -9,7 +9,6 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import ResetPassword from "../../../../components//ResetPassword";
 import UpdateUserModal from "../../../../components/UpdateUserModal";
 import { Button } from "@/shadcn/ui/button";
 import {
@@ -29,13 +28,14 @@ import {
 } from "@/shadcn/ui/table";
 
 const fetchUsers = async (token) => {
-  const res = await fetch(`/api/v1/users/all`, {
+  const res = await fetch(`/api/v2/identity/users`, {
+    credentials: "include",
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
-  
-  return res.json();
+  const data = await res.json();
+  return { users: data.items || [] };
 };
 
 function DefaultColumnFilter({ column }) {
@@ -203,21 +203,9 @@ export default function UserAuthPanel() {
     queryFn: () => fetchUsers(token),
   });
 
-  async function deleteUser(id) {
-    try {
-      await fetch(`/api/v1/auth/user/${id}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      })
-        .then((response) => response.json())
-        .then(() => {
-          refetch();
-        });
-    } catch (error) {
-      console.log(error);
-    }
+  async function deleteUser(_id) {
+    // Users are lifecycle-managed in Authentik
+    refetch();
   }
 
   const columns = React.useMemo(
@@ -239,17 +227,6 @@ export default function UserAuthPanel() {
           return (
             <div className="space-x-4 flex flex-row">
               <UpdateUserModal user={row.original} />
-              <ResetPassword user={row.original} />
-              {row.original.isAdmin ? null : (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => deleteUser(row.original.id)}
-                >
-                  Delete
-                </Button>
-              )}
             </div>
           );
         },
@@ -328,7 +305,6 @@ export default function UserAuthPanel() {
                             user={user}
                             refetch={() => handleRefresh}
                           />
-                          <ResetPassword user={user} />
                         </div>
                       </div>
                     ))}
