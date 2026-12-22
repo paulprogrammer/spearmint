@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "spearmint",
-  "version": "0.3.1",
+  "version": "0.6.0",
   "scripts": {
     "dev": "pnpm --filter client dev",
     "build": "pnpm --filter client build",
