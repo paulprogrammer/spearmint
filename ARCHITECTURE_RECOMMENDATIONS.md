@@ -1,5 +1,8 @@
 # Pepperminto Enhanced: Architecture Review and Recommendations
 
+> [!NOTE]
+> **Historical baseline (`v0.3.0`)**: This document captured the original architecture review prior to the Spearmint rename, the Vite 6 migration, the `/api/v2` bounded-domain microservice decomposition, the HttpOnly-cookie Nginx BFF, and the GitHub Actions CI + Playwright E2E suite. Most P0–P2 items (default-deny policies, PostHog/bootstrap removal, tripartite health probes, strict OpenAPI 3.1.0 contracts, `/runtime-config.js`, HttpOnly cookies, `tsc --noEmit` + Vitest + Playwright CI) are now implemented. See [README.md](README.md) and [apps/client/README.md](apps/client/README.md) for current architecture and operational workflows.
+
 ## Prioritized Implementation List
 
 | Priority | Item | Category | Effort | Outcome |
