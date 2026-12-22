@@ -26,7 +26,8 @@ COPY apps/api ./apps/api
 RUN pnpm --filter api exec prisma generate --schema ./src/prisma/schema.prisma && \
     pnpm --filter api build
 
-# Deploy pure production dependencies and strip Prisma CLI/Studio peer-dep bloat
+# Deploy pure production dependencies and strip Prisma CLI/Studio peer-dep bloat (for runner only)
+FROM build AS api-slim
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm --filter api deploy --prod --legacy /prod/api-slim && \
     cp -r /app/apps/api/dist /prod/api-slim/dist && \
@@ -75,6 +76,6 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3001
 ENV SKIP_STARTUP_MIGRATIONS=true
-COPY --from=build /prod/api-slim ./
+COPY --from=api-slim /prod/api-slim ./
 EXPOSE 3001
 CMD ["/app/dist/main.js"]
