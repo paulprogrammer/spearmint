@@ -108,7 +108,7 @@ export default function ClientTicketNew() {
          const formData = new FormData();
          formData.append("file", file);
          const res = await fetch(
-           `/api/v1/storage/ticket/${ticketId}/upload/single`,
+           `/api/v2/storage/tickets/${ticketId}/files`,
            {
              method: "POST",
              body: formData,
@@ -117,8 +117,7 @@ export default function ClientTicketNew() {
              },
            }
          );
-         const data = await res.json().catch(() => null);
-         if (!res.ok || !data?.success) continue;
+         if (!res.ok) continue;
        }
        setFiles([]);
      } finally {

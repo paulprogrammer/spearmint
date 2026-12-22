@@ -1,55 +1,28 @@
 import React, { useState, useEffect } from "react";
 import fileDownload from "js-file-download";
-import axios from "axios";
 import { TrashIcon, DocumentDownloadIcon } from "@heroicons/react/solid";
+import { v2Fetch, v2Json } from "~lib/v2-api";
 
 export default function TicketFiles({ id, uploaded, setUploaded }) {
   const [files, setFiles] = useState([]);
 
   async function getFiles() {
-    await fetch(`/api/v1/ticket/${id}/file/get`, {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        setFiles(res.files);
-        setUploaded(false);
-      });
+    const data = await v2Json(`/api/v2/storage/tickets/${id}/files`);
+    setFiles(data.items || []);
+    setUploaded(false);
   }
 
   async function deleteFile(file) {
-    await fetch(`/api/v1/ticket/${id}/file/delete`, {
+    await v2Json(`/api/v2/storage/files/${file.id}`, {
       method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        id: file.id,
-        path: file.path,
-      }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        getFiles();
-      });
+    });
+    await getFiles();
   }
 
-  function download(file) {
-    const url = `/api/v1/ticket/${id}/file/download?filepath=${file.path}`;
-    let data = new FormData();
-    axios
-      .post(url, data, {
-        headers: {
-          "Content-Type": "application/json",
-        },
-        responseType: "blob",
-      })
-      .then((res) => {
-        fileDownload(res.data, file.filename);
-      });
+  async function download(file) {
+    const res = await v2Fetch(`/api/v2/storage/files/${file.id}/download`);
+    const blob = await res.blob();
+    fileDownload(blob, file.filename);
   }
 
   useEffect(() => {

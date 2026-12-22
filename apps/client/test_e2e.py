@@ -41,8 +41,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.7")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.8")
 TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
+STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
 INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
 API_IMAGE = os.environ.get(
@@ -455,6 +456,33 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             ).strip()
             cls.containers.append(cls.ten_cid)
 
+            # 3e. Start v2 Storage microservice (llmlang v1.1.1, file:// backend)
+            cls.st_name = f"{cls.net_name}-storage"
+            cls.st_dir = tempfile.mkdtemp(prefix="spearmint-store-", dir=cls.tmpdir)
+            os.chmod(cls.st_dir, 0o700)
+            cls.st_cid = subprocess.check_output(
+                [
+                    "podman", "run", "-d", "--rm",
+                    "--network", cls.net_name,
+                    "--name", cls.st_name,
+                    "--add-host=host.containers.internal:host-gateway",
+                    "--userns=keep-id:uid=65532,gid=65534",
+                    "-v", f"{cls.st_dir}:/var/lib/spearmint-store:rw,Z",
+                    "-e", "STORAGE_PORT=3003",
+                    "-e", f"DATABASE_URL={cls.db_url}",
+                    "-e", "STORAGE_URL=file:///var/lib/spearmint-store",
+                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
+                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
+                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
+                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
+                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+                    STORAGE_IMAGE,
+                ],
+                text=True,
+            ).strip()
+            cls.containers.append(cls.st_cid)
+
             # 4. Start TWO instances of the exact same immutable client image with DIFFERENT runtime configs
             cls.client_a_port = free_port()
             cls.client_a_cfg = {
@@ -475,6 +503,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
+                    "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_a_cfg['BASE_URL']}",
@@ -506,6 +535,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
                     "-e", f"TENANCY_UPSTREAM={cls.ten_name}:3002",
+                    "-e", f"STORAGE_UPSTREAM={cls.st_name}:3003",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
                     "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_b_cfg['BASE_URL']}",
@@ -913,6 +943,46 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         self.assertEqual({t["id"] for t in res.get("tickets", [])}, {self.t_beta_sec})
         self.assertEqual(json_req(f"{self.url_b}/api/v1/ticket/{self.t_acme_eng}", token=self.tokens["bob"])[0], 403)
         self.assertEqual(json_req(f"{self.url_b}/api/v1/ticket/{self.t_acme_ops}", token=self.tokens["bob"])[0], 403)
+
+        # v2 Storage tenant isolation: Alice uploads attachment -> Alice downloads 200, Carol (sibling BU) 403, Bob (cross-tenant) 404
+        boundary = "----SpearmintClientE2EStorage99"
+        payload_bytes = b"ACME-VPN-LOGS-CONFIDENTIAL"
+        mbody = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="vpn.log"\r\n'
+            f"Content-Type: text/plain\r\n\r\n"
+        ).encode() + payload_bytes + f"\r\n--{boundary}--\r\n".encode()
+        st, _, raw = http_req(
+            f"{self.url_a}/api/v2/storage/tickets/{self.t_acme_eng}/files",
+            method="POST",
+            headers={**self._iap_headers("alice@acme.com"), "Content-Type": f"multipart/form-data; boundary={boundary}"},
+            data=mbody,
+        )
+        self.assertEqual(st, 201, f"Alice v2 upload failed: {st} {raw}")
+        file_id = json.loads(raw)["id"]
+
+        st, _, dl = http_req(
+            f"{self.url_a}/api/v2/storage/files/{file_id}/download",
+            headers=self._iap_headers("alice@acme.com"),
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(dl, payload_bytes)
+        self.assertEqual(
+            http_req(f"{self.url_a}/api/v2/storage/files/{file_id}/download", headers=self._iap_headers("carol@acme.com"))[0],
+            403,
+        )
+        self.assertEqual(
+            http_req(f"{self.url_b}/api/v2/storage/files/{file_id}/download", headers=self._iap_headers("bob@beta.com"))[0],
+            404,
+        )
+        self.assertEqual(
+            http_req(f"{self.url_a}/api/v2/storage/files/{file_id}", method="DELETE", headers=self._iap_headers("alice@acme.com"))[0],
+            403,
+        )
+        self.assertEqual(
+            http_req(f"{self.url_a}/api/v2/storage/files/{file_id}", method="DELETE", headers=self.iap_admin)[0],
+            204,
+        )
 
     def test_04_admin_oversight_and_knowledge_base_governance(self):
         """Admin has full cross-tenant visibility across clients, BUs, tickets, and KB drafts."""

@@ -135,12 +135,19 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
 
   const fetchTicketFiles = async () => {
     const id = router.query.id;
-    const res = await fetch(`/api/v1/storage/ticket/${id}/files`, {
+    const res = await fetch(`/api/v2/storage/tickets/${id}/files`, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
     });
-    return res.json();
+    if (!res.ok) return { files: [] };
+    const data = await res.json();
+    return {
+      files: (data.items || []).map((f: any) => ({
+        ...f,
+        url: `/api/v2/storage/files/${f.id}/download`,
+      })),
+    };
   };
 
   const { data: filesData, refetch: refetchFiles } = useQuery({
@@ -608,7 +615,7 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
         formData.append("file", f);
 
         const result = await fetch(
-          `/api/v1/storage/ticket/${router.query.id}/upload/single`,
+          `/api/v2/storage/tickets/${router.query.id}/files`,
           {
             method: "POST",
             body: formData,
@@ -618,8 +625,7 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
           }
         );
 
-        const data = await result.json().catch(() => null);
-        if (!result.ok || !data?.success) {
+        if (!result.ok) {
           failed.push(f);
         }
       }
@@ -1901,7 +1907,7 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
                                     onClick={async () => {
                                       try {
                                         const res = await fetch(
-                                          `/api/v1/storage/ticket-file/${f.id}`,
+                                          `/api/v2/storage/files/${f.id}`,
                                           {
                                             method: "DELETE",
                                             headers: {
@@ -1909,14 +1915,15 @@ export default function Ticket({ variant }: { variant?: "dashboard" | "portal" }
                                             },
                                           }
                                         );
-                                        const data = await res
-                                          .json()
-                                          .catch(() => null);
-                                        if (!res.ok || !data?.success) {
+                                        if (!res.ok) {
+                                          const data = await res
+                                            .json()
+                                            .catch(() => null);
                                           toast({
                                             variant: "destructive",
                                             title: "Failed to delete attachment",
                                             description:
+                                              data?.detail ||
                                               data?.message ||
                                               "Unable to delete file.",
                                           });
@@ -2176,7 +2183,10 @@ function renderInlineMarkdown(input: string) {
     /!\[([^\]]*)\]\(([^)]+)\)/g,
     (_m, alt, url) => {
       const safeUrl = String(url).trim();
-      if (!safeUrl.startsWith("/api/v1/storage/ticket-file/")) {
+      if (
+        !safeUrl.startsWith("/api/v2/storage/files/") &&
+        !safeUrl.startsWith("/api/v1/storage/ticket-file/")
+      ) {
         return _m;
       }
       const safeAlt = String(alt || "");
