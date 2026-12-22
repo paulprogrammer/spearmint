@@ -1,3 +1,4 @@
+import { authFetch } from "~lib/auth";
 import TicketFilters from "@/shadcn/components/tickets/TicketFilters";
 import TicketKanban from "@/shadcn/components/tickets/TicketKanban";
 import TicketList from "@/shadcn/components/tickets/TicketList";
@@ -5,14 +6,13 @@ import ViewSettings from "@/shadcn/components/tickets/ViewSettings";
 import { useTicketActions } from "@/shadcn/hooks/useTicketActions";
 import { useTicketFilters } from "@/shadcn/hooks/useTicketFilters";
 import { useTicketView } from "@/shadcn/hooks/useTicketView";
-import { getCookie } from "cookies-next";
 import { Loader } from "lucide-react";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
-import { getSessionToken, v2Json } from "~lib/v2-api";
+import { v2Json } from "~lib/v2-api";
 
 async function getUserTickets() {
   const data = await v2Json<{ items: any[] }>(`/api/v2/tickets`);
@@ -28,7 +28,6 @@ export default function Tickets() {
   const router = useRouter();
   const { t } = useTranslation("peppermint");
 
-  const token = getSessionToken() || "";
   const user = useUser();
   
   // Fetch tickets data
@@ -71,33 +70,14 @@ export default function Tickets() {
     updateTicketPriority,
     updateTicketWorkflowStatus,
     deleteTicket,
-  } = useTicketActions(token, refetch);
-
-  // Update local storage when filters change
-  useEffect(() => {
-    localStorage.setItem(
-      "all_selectedPriorities",
-      JSON.stringify(selectedPriorities)
-    );
-    localStorage.setItem(
-      "all_selectedStatuses",
-      JSON.stringify(selectedStatuses)
-    );
-    localStorage.setItem(
-      "all_selectedAssignees",
-      JSON.stringify(selectedAssignees)
-    );
-  }, [selectedPriorities, selectedStatuses, selectedAssignees]);
+  } = useTicketActions(refetch);
 
   const [users, setUsers] = useState<any[]>([]);
 
   async function fetchUsers() {
-    await fetch(`/api/v2/identity/users`, {
+    await authFetch(`/api/v2/identity/users`, {
       method: "GET",
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     })
       .then((res) => res.json())
       .then((res) => {
@@ -110,13 +90,6 @@ export default function Tickets() {
   useEffect(() => {
     fetchUsers();
   }, []);
-
-  // Add this to the useEffect that saves preferences
-  useEffect(() => {
-    localStorage.setItem("preferred_view_mode", viewMode);
-    localStorage.setItem("preferred_kanban_grouping", kanbanGrouping);
-    localStorage.setItem("preferred_sort_by", sortBy);
-  }, [viewMode, kanbanGrouping, sortBy]);
 
   if (isLoading) {
     return (

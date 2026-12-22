@@ -3,6 +3,7 @@ import { Slot } from "@radix-ui/react-slot"
 import { VariantProps, cva } from "class-variance-authority"
 import { PanelLeft } from "lucide-react"
 import * as React from "react"
+import { usePersistedState } from "~lib/persisted-state"
 
 import { useIsMobile } from "@/shadcn/hooks/use-mobile"
 import { cn } from "@/shadcn/lib/utils"
@@ -18,8 +19,6 @@ import {
   TooltipTrigger,
 } from "@/shadcn/ui/tooltip"
 
-const SIDEBAR_STORAGE_KEY = "sidebar:state"
-const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = "16rem"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
@@ -69,15 +68,7 @@ const SidebarProvider = React.forwardRef<
     const isMobile = useIsMobile()
     const [openMobile, setOpenMobile] = React.useState(false)
 
-    // Initialize state from localStorage
-    const [_open, _setOpen] = React.useState(() => {
-      try {
-        const storedValue = localStorage.getItem(SIDEBAR_STORAGE_KEY)
-        return storedValue ? JSON.parse(storedValue) : defaultOpen
-      } catch (e) {
-        return defaultOpen
-      }
-    })
+    const [_open, _setOpen] = usePersistedState<boolean>("sidebar.open", defaultOpen)
     
     const open = openProp ?? _open
 
@@ -91,13 +82,6 @@ const SidebarProvider = React.forwardRef<
 
         const newValue = typeof value === "function" ? value(open) : value
         _setOpen(newValue)
-
-        // Save to localStorage
-        try {
-          localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(newValue))
-        } catch (e) {
-          console.warn('Failed to save sidebar state to localStorage:', e)
-        }
       },
       [setOpenProp, open]
     )

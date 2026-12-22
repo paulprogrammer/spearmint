@@ -1,39 +1,15 @@
 import { KanbanGrouping, SortOption, Ticket, UISettings, ViewMode } from '@/shadcn/types/tickets';
-import { useEffect, useState } from 'react';
+import { usePersistedState } from '~lib/persisted-state';
 
 export function useTicketView(tickets: Ticket[] = []) {
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    const saved = localStorage.getItem("preferred_view_mode");
-    return (saved as ViewMode) || 'list';
-  });
-
-  const [kanbanGrouping, setKanbanGrouping] = useState<KanbanGrouping>(() => {
-    const saved = localStorage.getItem("preferred_kanban_grouping");
-    return (saved as KanbanGrouping) || 'status';
-  });
-
-  const [sortBy, setSortBy] = useState<SortOption>(() => {
-    const saved = localStorage.getItem("preferred_sort_by");
-    return (saved as SortOption) || 'newest';
-  });
-
-  const [uiSettings, setUISettings] = useState<UISettings>(() => {
-    const saved = localStorage.getItem("preferred_ui_settings");
-    return saved ? JSON.parse(saved) : {
-      showAvatars: true,
-      showDates: true,
-      showPriority: true,
-      showType: true,
-      showTicketNumbers: true,
-    };
-  });
-
-  useEffect(() => {
-    localStorage.setItem("preferred_view_mode", viewMode);
-    localStorage.setItem("preferred_kanban_grouping", kanbanGrouping);
-    localStorage.setItem("preferred_sort_by", sortBy);
-    localStorage.setItem("preferred_ui_settings", JSON.stringify(uiSettings));
-  }, [viewMode, kanbanGrouping, sortBy, uiSettings]);
+  const [viewMode, setViewMode] = usePersistedState<ViewMode>('view.mode', 'list', );
+  const [kanbanGrouping, setKanbanGrouping] = usePersistedState<KanbanGrouping>('view.kanbanGrouping', 'status', );
+  const [sortBy, setSortBy] = usePersistedState<SortOption>('view.sortBy', 'newest', );
+  const [uiSettings, setUISettings] = usePersistedState<UISettings>(
+    'view.uiSettings',
+    { showAvatars: true, showDates: true, showPriority: true, showType: true, showTicketNumbers: true },
+    
+  );
 
   const handleUISettingChange = (setting: keyof UISettings, value: boolean) => {
     setUISettings(prev => ({

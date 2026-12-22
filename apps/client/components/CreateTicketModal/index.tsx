@@ -1,6 +1,7 @@
+import { useFlags } from "../../store/flags";
+import { authFetch } from "~lib/auth";
 import { Dialog, DialogBackdrop, Transition } from "@headlessui/react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
-import { getSessionToken } from "~lib/v2-api";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -44,7 +45,6 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
 
   const router = useRouter();
 
-  const token = getSessionToken();
 
   const { user } = useUser();
   const { state } = useSidebar();
@@ -67,12 +67,9 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fetchClients = async () => {
-    await fetch(`/api/v2/tenancy/clients`, {
+    await authFetch(`/api/v2/tenancy/clients`, {
       method: "GET",
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     })
       .then((res) => res.json())
       .then((res) => {
@@ -84,12 +81,9 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
 
   async function fetchUsers() {
     try {
-      await fetch(`/api/v2/identity/users`, {
+      await authFetch(`/api/v2/identity/users`, {
         method: "GET",
         credentials: "include",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
       })
         .then((res) => res.json())
         .then((res) => {
@@ -138,22 +132,18 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
 
   async function uploadAttachments(ticketId: string) {
     if (!files.length) return;
-    if (!token) return;
 
     setIsUploading(true);
     try {
       for (const file of files) {
         const formData = new FormData();
         formData.append("file", file);
-        const res = await fetch(
+        const res = await authFetch(
           `/api/v2/storage/tickets/${encodeURIComponent(ticketId)}/files`,
           {
             method: "POST",
             credentials: "include",
             body: formData,
-            headers: {
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
           }
         );
         if (!res.ok) continue;
@@ -210,14 +200,13 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
           assignedToId: engineerId || undefined,
         };
 
-    const response = await fetch(
+    const response = await authFetch(
       isPortal ? `/api/v2/tickets/portal` : `/api/v2/tickets`,
       {
         method: "POST",
         credentials: "include",
         headers: {
           "content-type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(body),
       }
@@ -255,46 +244,20 @@ export default function CreateTicketModal({ keypress, setKeyPressDown }) {
 
   useEffect(() => checkPress(), [keypress]);
 
-  const [hideKeyboardShortcuts, setHideKeyboardShortcuts] = useState(false);
-  const [hideName, setHideName] = useState(false);
-  const [hideEmail, setHideEmail] = useState(false);
+  const { isEnabled } = useFlags();
+  const isExternal = Boolean(user && user.external_user);
+  const hideKeyboardShortcuts = isEnabled("keyboard_shortcuts_hide");
+  // Portal (external) users never see name/email; backend still gets them below.
+  const hideName = isExternal || isEnabled("name_hide");
+  const hideEmail = isExternal || isEnabled("email_hide");
 
   useEffect(() => {
-    const loadFlags = () => {
-      const savedFlags = localStorage.getItem("featureFlags");
-      if (savedFlags) {
-        const flags = JSON.parse(savedFlags);
-        const hideShortcuts = flags.find(
-          (f: any) => f.name === "Hide Keyboard Shortcuts"
-        )?.enabled;
-
-        const hideName = flags.find(
-          (f: any) => f.name === "Hide Name in Create"
-        )?.enabled;
-
-        const hideEmail = flags.find(
-          (f: any) => f.name === "Hide Email in Create"
-        )?.enabled;
-
-        setHideKeyboardShortcuts(hideShortcuts || false);
-        setHideName(hideName || false);
-        setHideEmail(hideEmail || false);
-      }
-    };
-
-    loadFlags();
-
-    if (user && user.external_user) {
-      // For client portal users, always hide name/email
-      setHideName(true);
-      setHideEmail(true);
+    if (isExternal) {
       // Pre-fill from user so backend still receives values
       setName(user.name || "");
       setEmail(user.email || "");
     }
-    window.addEventListener("storage", loadFlags);
-    return () => window.removeEventListener("storage", loadFlags);
-  }, []);
+  }, [isExternal]);
 
   return (
     <>

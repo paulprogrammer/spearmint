@@ -1,53 +1,24 @@
 import { Ticket } from '@/shadcn/types/tickets';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { isStringArray, usePersistedState } from '~lib/persisted-state';
 
 export function useTicketFilters(tickets: Ticket[] = []) {
-  const [selectedPriorities, setSelectedPriorities] = useState<string[]>(() => {
-    const saved = localStorage.getItem("all_selectedPriorities");
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [selectedPriorities, setSelectedPriorities] = usePersistedState<string[]>("all.selectedPriorities", [], { validate: isStringArray });
 
-  const [selectedStatuses, setSelectedStatuses] = useState<string[]>(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const filter = params.get("filter");
-      if (filter === "open" || filter === "closed") {
-        return [filter];
-      }
-    }
-    const saved = localStorage.getItem("all_selectedStatuses");
-    if (saved) {
-      return JSON.parse(saved);
-    }
-    return [];
-  });
-
-  const [selectedAssignees, setSelectedAssignees] = useState<string[]>(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const filter = params.get("filter");
-      if (filter === "unassigned") {
-        return ["Unassigned"];
-      }
-    }
-    const saved = localStorage.getItem("all_selectedAssignees");
-    if (saved) {
-      return JSON.parse(saved);
-    }
-    return [];
-  });
-
-  const [selectedTypes, setSelectedTypes] = useState<string[]>(() => {
-    const saved = localStorage.getItem("all_selectedTypes");
-    return saved ? JSON.parse(saved) : [];
-  });
-
+  const [selectedStatuses, setSelectedStatuses] = usePersistedState<string[]>("all.selectedStatuses", [], { validate: isStringArray });
+  // A ?filter=open|closed deep link overrides the stored selection once on mount.
   useEffect(() => {
-    localStorage.setItem("all_selectedPriorities", JSON.stringify(selectedPriorities));
-    localStorage.setItem("all_selectedStatuses", JSON.stringify(selectedStatuses));
-    localStorage.setItem("all_selectedAssignees", JSON.stringify(selectedAssignees));
-    localStorage.setItem("all_selectedTypes", JSON.stringify(selectedTypes));
-  }, [selectedPriorities, selectedStatuses, selectedAssignees, selectedTypes]);
+    const filter = new URLSearchParams(window.location.search).get("filter");
+    if (filter === "open" || filter === "closed") setSelectedStatuses([filter]);
+  }, []);
+
+  const [selectedAssignees, setSelectedAssignees] = usePersistedState<string[]>("all.selectedAssignees", [], { validate: isStringArray });
+  useEffect(() => {
+    const filter = new URLSearchParams(window.location.search).get("filter");
+    if (filter === "unassigned") setSelectedAssignees(["Unassigned"]);
+  }, []);
+
+  const [selectedTypes, setSelectedTypes] = usePersistedState<string[]>("all.selectedTypes", [], { validate: isStringArray });
 
   const handlePriorityToggle = (priority: string) => {
     setSelectedPriorities((prev) =>

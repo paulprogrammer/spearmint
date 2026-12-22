@@ -1,3 +1,4 @@
+import { useFlags } from "../../../store/flags";
 import { type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -31,24 +32,7 @@ export function NavMain({
 }) {
   const router = useRouter();
   const sidebar = useSidebar();
-  const [hideKeyboardShortcuts, setHideKeyboardShortcuts] = useState(false);
-
-  useEffect(() => {
-    const loadFlags = () => {
-      const savedFlags = localStorage.getItem("featureFlags");
-      if (savedFlags) {
-        const flags = JSON.parse(savedFlags);
-        const hideShortcuts = flags.find(
-          (f: any) => f.name === "Hide Keyboard Shortcuts"
-        )?.enabled;
-        setHideKeyboardShortcuts(hideShortcuts || false);
-      }
-    };
-
-    loadFlags();
-    window.addEventListener("storage", loadFlags);
-    return () => window.removeEventListener("storage", loadFlags);
-  }, []);
+  const hideKeyboardShortcuts = useFlags().isEnabled("keyboard_shortcuts_hide");
 
   return (
     <SidebarGroup>

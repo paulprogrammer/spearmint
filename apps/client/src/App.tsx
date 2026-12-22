@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 
 import { BrandProvider } from "../store/brand";
+import { FeatureFlagsProvider } from "../store/flags";
 import { SessionProvider, useUser } from "../store/session";
 import PortalLayout from "../layouts/portalLayout";
 import Settings from "../layouts/settings";
@@ -172,10 +173,12 @@ export default function App() {
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
         <QueryClientProvider client={queryClient}>
-          <BrandProvider>
+          <FeatureFlagsProvider>
+<BrandProvider>
             <AppRoutes />
             <Toaster />
           </BrandProvider>
+</FeatureFlagsProvider>
         </QueryClientProvider>
       </ThemeProvider>
     );
@@ -185,7 +188,8 @@ export default function App() {
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
         <QueryClientProvider client={queryClient}>
-          <BrandProvider>
+          <FeatureFlagsProvider>
+<BrandProvider>
             <SessionProvider>
               <Theme appearance="inherit">
                 <Auth>
@@ -197,6 +201,7 @@ export default function App() {
               </Theme>
             </SessionProvider>
           </BrandProvider>
+</FeatureFlagsProvider>
         </QueryClientProvider>
       </ThemeProvider>
     );
@@ -206,7 +211,8 @@ export default function App() {
     return (
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
         <QueryClientProvider client={queryClient}>
-          <BrandProvider>
+          <FeatureFlagsProvider>
+<BrandProvider>
             <SessionProvider>
               <Theme appearance="inherit">
                 <Auth>
@@ -220,6 +226,7 @@ export default function App() {
               </Theme>
             </SessionProvider>
           </BrandProvider>
+</FeatureFlagsProvider>
         </QueryClientProvider>
       </ThemeProvider>
     );
@@ -228,7 +235,8 @@ export default function App() {
   return (
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
       <QueryClientProvider client={queryClient}>
-        <BrandProvider>
+        <FeatureFlagsProvider>
+<BrandProvider>
           <SessionProvider>
             <Theme appearance="inherit">
               <Auth>
@@ -240,6 +248,7 @@ export default function App() {
             </Theme>
           </SessionProvider>
         </BrandProvider>
+</FeatureFlagsProvider>
       </QueryClientProvider>
     </ThemeProvider>
   );

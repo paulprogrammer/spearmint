@@ -1,3 +1,5 @@
+import { usePersistedState, isStringArray } from "~lib/persisted-state";
+import { authFetch } from "~lib/auth";
 import useTranslation from "~lib/i18n";
 import { useRouter } from "~lib/router";
 import { useEffect, useMemo, useState } from "react";
@@ -26,19 +28,15 @@ import {
   ContextMenuTrigger,
 } from "@/shadcn/ui/context-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shadcn/ui/popover";
-import { getSessionToken } from "~lib/v2-api";
 import { CheckIcon, Filter, X } from "lucide-react";
 import moment from "moment";
 import Link from "~lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "../../store/session";
 
-async function getUserTickets(token: any) {
-  const res = await fetch(`/api/v2/tickets`, {
+async function getUserTickets() {
+  const res = await authFetch(`/api/v2/tickets`, {
     credentials: "include",
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
   });
   const data = await res.json();
   return { tickets: (data.items || []).filter((t: any) => Boolean(t.isComplete)) };
@@ -69,10 +67,9 @@ export default function Tickets() {
   const router = useRouter();
   const { t } = useTranslation("peppermint");
 
-  const token = getSessionToken();
   const { data, isLoading, isSuccess, refetch } = useQuery({
     queryKey: ["allusertickets"],
-    queryFn: () => getUserTickets(token),
+    queryFn: getUserTickets,
     refetchInterval: 3000,
   });
 
@@ -83,40 +80,22 @@ export default function Tickets() {
   const normal = "bg-green-100 text-green-800";
 
   const [filterSelected, setFilterSelected] = useState();
-  const [selectedPriorities, setSelectedPriorities] = useState<string[]>(() => {
-    const saved = localStorage.getItem("closed_selectedPriorities");
-    return saved ? JSON.parse(saved) : [];
-  });
-  const [selectedStatuses, setSelectedStatuses] = useState<string[]>(() => {
-    const saved = localStorage.getItem("closed_selectedStatuses");
-    return saved ? JSON.parse(saved) : [];
-  });
-  const [selectedAssignees, setSelectedAssignees] = useState<string[]>(() => {
-    const saved = localStorage.getItem("closed_selectedAssignees");
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [selectedPriorities, setSelectedPriorities] = usePersistedState<string[]>(
+    "closed.selectedPriorities",
+    [],
+    { validate: isStringArray }
+  );
+  const [selectedStatuses, setSelectedStatuses] = usePersistedState<string[]>(
+    "closed.selectedStatuses",
+    [],
+    { validate: isStringArray }
+  );
+  const [selectedAssignees, setSelectedAssignees] = usePersistedState<string[]>(
+    "closed.selectedAssignees",
+    [],
+    { validate: isStringArray }
+  );
   const [users, setUsers] = useState<any[]>([]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      "closed_selectedPriorities",
-      JSON.stringify(selectedPriorities)
-    );
-  }, [selectedPriorities]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      "closed_selectedStatuses",
-      JSON.stringify(selectedStatuses)
-    );
-  }, [selectedStatuses]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      "closed_selectedAssignees",
-      JSON.stringify(selectedAssignees)
-    );
-  }, [selectedAssignees]);
 
   const handlePriorityToggle = (priority: string) => {
     setSelectedPriorities((prev) =>
@@ -186,12 +165,9 @@ export default function Tickets() {
   }, [data?.tickets, filterSearch]);
 
   async function fetchUsers() {
-    await fetch(`/api/v2/identity/users`, {
+    await authFetch(`/api/v2/identity/users`, {
       method: "GET",
       credentials: "include",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     })
       .then((res) => res.json())
       .then((res) => {
@@ -202,11 +178,10 @@ export default function Tickets() {
   }
 
   async function updateTicketStatus(e: any, ticket: any) {
-    await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+    await authFetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
       method: "PATCH",
       credentials: "include",
       headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ isComplete: !ticket.isComplete }),
@@ -225,12 +200,11 @@ export default function Tickets() {
   // Add these new functions
   async function updateTicketAssignee(ticketId: string, user: any) {
     try {
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticketId)}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           assignedToId: user ? user.id : null,
@@ -259,12 +233,11 @@ export default function Tickets() {
     try {
       const v2Priority =
         priority.toLowerCase() === "medium" ? "normal" : priority.toLowerCase();
-      const response = await fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+      const response = await authFetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           priority: v2Priority,
@@ -736,12 +709,9 @@ export default function Tickets() {
                                   "Are you sure you want to delete this ticket?"
                                 )
                               ) {
-                                fetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
+                                authFetch(`/api/v2/tickets/${encodeURIComponent(ticket.id)}`, {
                                   method: "DELETE",
                                   credentials: "include",
-                                  headers: {
-                                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                                  },
                                 }).then(() => {
                                   refetch();
                                 });
