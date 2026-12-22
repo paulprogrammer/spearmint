@@ -1,0 +1,14 @@
+{
+  "name": "@spearmint/db",
+  "version": "0.3.4",
+  "private": true,
+  "description": "Spearmint PostgreSQL Prisma schema and migrations",
+  "scripts": {
+    "validate": "prisma validate",
+    "migrate:deploy": "prisma migrate deploy",
+    "migrate:status": "prisma migrate status"
+  },
+  "dependencies": {
+    "prisma": "7.2.0"
+  }
+}
