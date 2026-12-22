@@ -289,7 +289,7 @@ M "guard" "require_role:admin"
                 SELECT
                   gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
                   trim(j.d->>'name'), trim(j.d->>'url'),
-                  trim(j.d->>'event'),
+                  trim(j.d->>'event')::"Hook",
                   COALESCE((j.d->>'active')::boolean, true),
                   NULLIF(j.d->>'secret', ''), :id
                 FROM j

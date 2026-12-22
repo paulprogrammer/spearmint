@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Switch } from "@headlessui/react";
+import { v2Json } from "~lib/v2-api";
 
 async function getHooks() {
-  const res = await fetch("/api/v1/admin/webhooks/all-hooks");
-  return res.json();
+  const data = await v2Json("/api/v2/integrations/webhooks");
+  return {
+    hooks: (data.items || []).map((h) => ({ ...h, type: h.event ?? h.type })),
+  };
 }
 
 function classNames(...classes) {
@@ -25,39 +28,28 @@ export default function Webhooks() {
   });
 
   async function addHook() {
-    await fetch("/api/v1/admin/webhooks/create", {
-      method: "post",
-      headers: {
-        "Content-Type": "application/json",
-      },
+    await v2Json("/api/v2/integrations/webhooks", {
+      method: "POST",
       body: JSON.stringify({
         name,
         active: enabled,
         url,
-        type,
-        secret,
+        event: type,
+        ...(secret ? { secret } : {}),
       }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        refetch();
-      });
+    });
+    await refetch();
   }
 
   async function deleteHook(id) {
-    await fetch(`/api/v1/admin/webhooks/${id}/delete`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        refetch();
-        if (res.error) {
-          alert(res.error);
-        }
+    try {
+      await v2Json(`/api/v2/integrations/webhooks/${id}`, {
+        method: "DELETE",
       });
+      await refetch();
+    } catch (err) {
+      alert(err?.message || "Failed to delete webhook");
+    }
   }
 
   return (

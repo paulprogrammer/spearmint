@@ -41,8 +41,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.5")
+CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.4.6")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
 API_IMAGE = os.environ.get(
     "API_IMAGE",
     "us-central1-docker.pkg.dev/bfc-sbx-pcw-g-adcf-0e2b/bfc-apps/pepperminto-api:0.3.1",
@@ -409,6 +410,28 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
             ).strip()
             cls.containers.append(cls.kb_cid)
 
+            # 3c. Start v2 Integrations microservice (llmlang v1.1.1)
+            cls.int_name = f"{cls.net_name}-integrations"
+            cls.int_cid = subprocess.check_output(
+                [
+                    "podman", "run", "-d", "--rm",
+                    "--network", cls.net_name,
+                    "--name", cls.int_name,
+                    "--add-host=host.containers.internal:host-gateway",
+                    "-e", "INTEGRATIONS_PORT=3007",
+                    "-e", f"DATABASE_URL={cls.db_url}",
+                    "-e", f"IAP_AUDIENCE={IAP_AUD}",
+                    "-e", f"JOSE_IAP_JWKS_URL={cls.idp_base}/iap/jwks.json",
+                    "-e", f"OIDC_ISSUER={cls.oidc_issuer}",
+                    "-e", f"OIDC_AUDIENCE={OIDC_CLIENT_ID}",
+                    "-e", "JOSE_ALLOW_INSECURE_HTTP=1",
+                    "-e", "LLM_FETCH_ALLOW_PRIVATE_NET=1",
+                    INTEGRATIONS_IMAGE,
+                ],
+                text=True,
+            ).strip()
+            cls.containers.append(cls.int_cid)
+
             # 4. Start TWO instances of the exact same immutable client image with DIFFERENT runtime configs
             cls.client_a_port = free_port()
             cls.client_a_cfg = {
@@ -429,6 +452,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
+                    "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_a_cfg['BASE_URL']}",
                     "-e", f"DASHBOARD_URL={cls.client_a_cfg['DASHBOARD_URL']}",
                     "-e", f"KNOWLEDGE_BASE_URL={cls.client_a_cfg['KNOWLEDGE_BASE_URL']}",
@@ -458,6 +482,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                     "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=4m",
                     "-e", f"API_UPSTREAM={cls.api_name}:3001",
                     "-e", f"KNOWLEDGE_UPSTREAM={cls.kb_name}:3006",
+                    "-e", f"INTEGRATIONS_UPSTREAM={cls.int_name}:3007",
                     "-e", f"BASE_URL={cls.client_b_cfg['BASE_URL']}",
                     "-e", f"DASHBOARD_URL={cls.client_b_cfg['DASHBOARD_URL']}",
                     "-e", f"KNOWLEDGE_BASE_URL={cls.client_b_cfg['KNOWLEDGE_BASE_URL']}",
@@ -678,6 +703,45 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         assert st == 201 and nb.get("id"), f"Create v2 notebook failed: {st} {nb}"
         cls.admin_notebook_id = nb["id"]
 
+        # Seed v2 Integrations: webhook + email source + per-user notification for Alice
+        st, _, wh = json_req(
+            f"{cls.url_a}/api/v2/integrations/webhooks",
+            method="POST",
+            extra_headers=cls.iap_admin,
+            payload={
+                "name": "PagerDuty Triage",
+                "url": "https://hooks.example.com/triage",
+                "event": "ticket_created",
+                "active": True,
+            },
+        )
+        assert st == 201 and wh.get("id"), f"Create v2 webhook failed: {st} {wh}"
+        cls.webhook_id = wh["id"]
+
+        st, _, es = json_req(
+            f"{cls.url_a}/api/v2/integrations/email-sources",
+            method="POST",
+            extra_headers=cls.iap_admin,
+            payload={
+                "name": "Acme Support Inbox",
+                "provider": "gmail_api",
+                "defaultBusinessUnitId": cls.bu_acme_eng,
+            },
+        )
+        assert st == 201 and es.get("id"), f"Create v2 email source failed: {st} {es}"
+        cls.email_source_id = es["id"]
+
+        # Insert an unread notification for Alice directly in Postgres for v2 notifications verification
+        subprocess.run(
+            [
+                "podman", "exec", cls.pg_cid, "psql", "-U", "postgres", "-d", "spearmint", "-c",
+                f"INSERT INTO \"notifications\" (\"id\", \"text\", \"read\", \"userId\", \"ticketId\") "
+                f"VALUES ('notif-alice-1', 'Acme VPN ticket assigned', false, '{cls.users['alice']['id']}', '{cls.t_acme_eng}');",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
     @classmethod
     def tearDownClass(cls):
         for cid in reversed(cls.containers):
@@ -768,6 +832,17 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         )
         self.assertIn("Admin Migration Checklist", admin_docs["html"])
 
+        # Authenticated Admin on Client A: /admin/webhooks (backed by v2 Integrations) renders seeded webhook
+        admin_wh = json.loads(
+            dump_dom(
+                f"{self.url_a}/admin/webhooks",
+                virtual_time_budget_ms=2500,
+                session_cookie=self.tok_admin,
+                extra_headers=self.iap_admin,
+            )
+        )
+        self.assertIn("PagerDuty Triage", admin_wh["html"])
+
         # Authenticated External Portal User Alice (acme-eng): /portal/issues renders only Acme Eng ticket
         alice_portal = json.loads(dump_dom(f"{self.url_a}/portal/issues", virtual_time_budget_ms=2500, session_cookie=self.tokens["alice"]))
         self.assertIn("Acme VPN outage in us-central1", alice_portal["html"])
@@ -843,6 +918,35 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
         self.assertEqual(
             json_req(f"{self.url_a}/api/v2/knowledge/articles", extra_headers=self._iap_headers("alice@acme.com"))[0],
             403,
+        )
+
+        # v2 Integrations: admin sees webhook & email source; external user blocked (403); per-user notification isolation
+        st, _, whs = json_req(f"{self.url_a}/api/v2/integrations/webhooks", extra_headers=self.iap_admin)
+        self.assertEqual(st, 200)
+        self.assertEqual([w["name"] for w in whs.get("items", [])], ["PagerDuty Triage"])
+        self.assertEqual(
+            json_req(f"{self.url_a}/api/v2/integrations/webhooks", extra_headers=self._iap_headers("alice@acme.com"))[0],
+            403,
+        )
+        st, _, poll = json_req(
+            f"{self.url_a}/api/v2/integrations/email-sources/{self.email_source_id}/poll",
+            method="POST",
+            extra_headers=self.iap_admin,
+        )
+        self.assertEqual(st, 202)
+        self.assertTrue(poll.get("accepted"))
+
+        # Alice sees her notification; Bob cannot mark Alice's notification read (404)
+        st, _, an = json_req(f"{self.url_a}/api/v2/integrations/notifications", extra_headers=self._iap_headers("alice@acme.com"))
+        self.assertEqual(st, 200)
+        self.assertEqual(an.get("unreadCount"), 1)
+        self.assertEqual(
+            json_req(
+                f"{self.url_a}/api/v2/integrations/notifications/notif-alice-1/read",
+                method="POST",
+                extra_headers=self._iap_headers("bob@beta.com"),
+            )[0],
+            404,
         )
 
 

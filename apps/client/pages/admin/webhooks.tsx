@@ -1,22 +1,17 @@
 import { toast } from "@/shadcn/hooks/use-toast";
-import { hasAccess } from "@/shadcn/lib/hasAccess";
 import { Switch } from "@headlessui/react";
-import { getCookie } from "cookies-next";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { v2Json } from "~lib/v2-api";
 
 async function getHooks() {
-  const res = await fetch(`/api/v1/webhooks/all`, {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${getCookie("session")}`,
-    },
-  });
-
-  hasAccess(res);
-
-  return res.json(); // Return the parsed JSON response
+  const data = await v2Json<{ items: any[] }>(`/api/v2/integrations/webhooks`);
+  return {
+    webhooks: (data.items || []).map((h) => ({
+      ...h,
+      type: h.event ?? h.type,
+    })),
+  };
 }
 
 function classNames(...classes) {
@@ -37,49 +32,41 @@ export default function Notifications() {
   });
 
   async function addHook() {
-    await fetch(`/api/v1/webhook/create`, {
-      method: "post",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${getCookie("session")}`,
-      },
-      body: JSON.stringify({
-        name,
-        active: enabled,
-        url,
-        type,
-        secret,
-      }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success) {
-          refetch();
-          setShow("main");
-        } else {
-          toast({
-            variant: "destructive",
-            title: "Error -> Unable to add",
-            description: res.message,
-          });
-        }
+    try {
+      await v2Json(`/api/v2/integrations/webhooks`, {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          active: enabled,
+          url,
+          event: type,
+          ...(secret ? { secret } : {}),
+        }),
       });
+      await refetch();
+      setShow("main");
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Error -> Unable to add",
+        description: err?.message || "Failed to create webhook",
+      });
+    }
   }
 
   async function deleteHook(id) {
-    await fetch(`/api/v1/admin/webhook/${id}/delete`, {
-      method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${getCookie("session")}`,
-      },
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        refetch();
-        if (res.error) {
-          alert(res.error);
-        }
+    try {
+      await v2Json(`/api/v2/integrations/webhooks/${id}`, {
+        method: "DELETE",
       });
+      await refetch();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Error -> Unable to delete",
+        description: err?.message || "Failed to delete webhook",
+      });
+    }
   }
 
   return (

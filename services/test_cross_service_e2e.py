@@ -33,7 +33,7 @@ IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:
 TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.6")
 STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.3")
 KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
-INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.1")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 GCS_IMAGE = os.environ.get("GCS_IMAGE", "docker.io/fsouza/fake-gcs-server:latest")
 
@@ -281,13 +281,14 @@ CREATE TABLE "EmailQueue" (
   "teams" JSONB,
   "serviceType" TEXT NOT NULL DEFAULT 'imap'
 );
+CREATE TYPE "Hook" AS ENUM ('ticket_created', 'ticket_status_changed', 'ticket_comment_added', 'ticket_transferred');
 CREATE TABLE "Webhooks" (
   "id" TEXT PRIMARY KEY,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "name" TEXT NOT NULL,
   "url" TEXT NOT NULL,
-  "type" TEXT NOT NULL,
+  "type" "Hook" NOT NULL,
   "active" BOOLEAN NOT NULL DEFAULT true,
   "secret" TEXT,
   "createdBy" TEXT NOT NULL

@@ -23,7 +23,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.1")
+IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.2")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "int-iap-ec-1"
@@ -155,13 +155,14 @@ CREATE TABLE "EmailQueue" (
   "teams" JSONB,
   "serviceType" TEXT NOT NULL DEFAULT 'imap'
 );
+CREATE TYPE "Hook" AS ENUM ('ticket_created', 'ticket_status_changed', 'ticket_comment_added', 'ticket_transferred');
 CREATE TABLE "Webhooks" (
   "id" TEXT PRIMARY KEY,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "name" TEXT NOT NULL,
   "url" TEXT NOT NULL,
-  "type" TEXT NOT NULL,
+  "type" "Hook" NOT NULL,
   "active" BOOLEAN NOT NULL DEFAULT true,
   "secret" TEXT,
   "createdBy" TEXT NOT NULL

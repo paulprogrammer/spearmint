@@ -37,6 +37,17 @@ server {
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
     }
 
+    # Proxy v2 Integrations domain service
+    location /api/v2/integrations/ {
+        proxy_pass http://${INTEGRATIONS_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
     # Proxy v2 Knowledge domain service
     location /api/v2/knowledge/ {
         proxy_pass http://${KNOWLEDGE_UPSTREAM};

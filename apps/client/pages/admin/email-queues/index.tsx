@@ -1,6 +1,6 @@
-import { getCookie } from "cookies-next";
 import Link from "~lib/router";
 import { useEffect, useState } from "react";
+import { v2Json } from "~lib/v2-api";
 import {
   Table,
   TableBody,
@@ -14,28 +14,15 @@ export default function EmailQueues() {
   const [queues, setQueues]: any = useState();
 
   async function fetchQueues() {
-    const res = await fetch(`/api/v1/email-queues/all`, {
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + getCookie("session"),
-      },
-    }).then((res) => res.json());
-    setQueues(res.queues);
+    const res = await v2Json<{ items: any[] }>(`/api/v2/integrations/email-sources`);
+    setQueues(res.items || []);
   }
 
-  async function deleteItem(id) {
-    await fetch(`/api/v1/email-queue/delete`, {
-      method: "delete",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + getCookie("session"),
-      },
-      body: JSON.stringify({
-        id,
-      }),
-    })
-      .then((res) => res.json())
-      .then(() => fetchQueues());
+  async function pollSource(id: string) {
+    await v2Json(`/api/v2/integrations/email-sources/${id}/poll`, {
+      method: "POST",
+    });
+    await fetchQueues();
   }
 
   useEffect(() => {
@@ -118,10 +105,10 @@ export default function EmailQueues() {
                           <TableCell className="py-4 pl-3 pr-4 text-right text-sm font-medium sm:pr-0">
                             <button
                               type="button"
-                              onClick={() => deleteItem(item.id)}
-                              className="rounded bg-red-600 py-1 px-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+                              onClick={() => pollSource(item.id)}
+                              className="rounded bg-green-600 py-1 px-2 text-sm font-semibold text-white shadow-sm hover:bg-green-500"
                             >
-                              Delete
+                              Poll Now
                             </button>
                           </TableCell>
                         </TableRow>
