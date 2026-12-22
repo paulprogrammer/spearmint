@@ -23,7 +23,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.3")
+IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.4")
 WORKER_TOKEN = "e2e-outbox-worker-secret"
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"

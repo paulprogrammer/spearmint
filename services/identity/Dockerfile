@@ -17,8 +17,10 @@ ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1
 
 FROM ${LLMLANG_BUILDER_IMAGE} AS build
 WORKDIR /src
+COPY services/common/spearmint_common.llm ./common/spearmint_common.llm
 COPY services/identity/identity.llm ./identity.llm
-RUN LLM_CPU=x86-64-v2 /opt/llmlang/llm-clang -I /opt/llmlang/lib /src/identity.llm -o /src/spearmint-identity && \
+RUN LLM_CPU=x86-64-v2 /opt/llmlang/llmlang /src/common/spearmint_common.llm -I /opt/llmlang/lib --emit-sig -o /src/common/spearmint_common.o && \
+    LLM_CPU=x86-64-v2 /opt/llmlang/llm-clang -I /opt/llmlang/lib -I /src/common /src/common/spearmint_common.o /src/identity.llm -o /src/spearmint-identity && \
     strip --strip-unneeded /src/spearmint-identity
 
 # Assemble minimal rootfs: stripped binary + exact ldd .so closure + TLS CA bundle + minimal /etc

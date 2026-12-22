@@ -69,7 +69,7 @@ services:
       DOMAIN_BU_MAP: acme.com=acme-eng,acme.localhost=acme-eng,beta.io=beta-sec,beta.com=beta-sec,beta.localhost=beta-sec
 
   identity:
-    image: localhost/spearmint-identity:0.1.2
+    image: localhost/spearmint-identity:0.1.3
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -80,7 +80,7 @@ services:
       IDENTITY_PORT: "3004"
 
   tenancy:
-    image: localhost/spearmint-tenancy:0.1.7
+    image: localhost/spearmint-tenancy:0.1.8
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -91,7 +91,7 @@ services:
       TENANCY_PORT: "3002"
 
   storage:
-    image: localhost/spearmint-storage:0.1.3
+    image: localhost/spearmint-storage:0.1.4
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -105,7 +105,7 @@ services:
       STORAGE_URL: file:///var/lib/spearmint-store
 
   tickets:
-    image: localhost/spearmint-tickets:0.1.3
+    image: localhost/spearmint-tickets:0.1.4
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -116,7 +116,7 @@ services:
       TICKETS_PORT: "3005"
 
   knowledge:
-    image: localhost/spearmint-knowledge:0.1.2
+    image: localhost/spearmint-knowledge:0.1.3
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -127,7 +127,7 @@ services:
       KNOWLEDGE_PORT: "3006"
 
   integrations:
-    image: localhost/spearmint-integrations:0.1.3
+    image: localhost/spearmint-integrations:0.1.4
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -138,7 +138,7 @@ services:
       INTEGRATIONS_PORT: "3007"
 
   admin:
-    image: localhost/spearmint-admin:0.1.0
+    image: localhost/spearmint-admin:0.1.1
     depends_on:
       seed:
         condition: service_completed_successfully

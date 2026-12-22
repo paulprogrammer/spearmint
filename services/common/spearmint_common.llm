@@ -1,0 +1,152 @@
+// Spearmint shared llmlang v1.1.1 module for /api/v2 domain services.
+//
+// Exports:
+//   - str_eq        : exact string equality
+//   - problem       : RFC 9457 application/problem+json responder
+//   - deny_err      : standard error-to-ProblemDetails responder (for set_guard_deny and DB errors)
+//   - auth_user     : IAP ES256 JWT or OIDC Bearer guard -> sets ctx "email"
+//   - require_role  : Postgres User RBAC guard (portal | staff | admin) -> sets ctx user_id, user_name, is_admin, is_ext
+//   - h_livez       : /livez handler
+//   - h_shallow     : /healthz and /healthz/shallow handler
+//   - h_readyz      : /readyz DB ping handler
+//   - h_deep        : /healthz/deep DB ping handler
+
+I http reply
+I http set_ctx_str
+I http set_ctx_int
+I http ctx_str
+I jose verify_iap
+I jose verify
+I jose claim
+I db connect
+I db query
+I err code
+I err msg
+I err fail
+
+# CommonDummyParam val:int
+# CommonEmailParam email:str
+# CommonPingRow ok:int
+# CommonCallerRow uid:str uname:str is_admin:int is_ext:int
+X # ProblemDetails type:str title:str status:int detail:str code:str
+
+X : str_eq:int a:str b:str
+    ? = sl $ a sl $ b
+        ? = sf $ a $ b 0
+            1
+            0
+        0
+
+X : problem:int req:handle status:int title:str code:str detail:str
+    L pd N ProblemDetails 1
+    . S $ pd type 0 sc "https://spearmint.barefootcoders.com/errors/" $ code
+    . S $ pd title 0 $ title
+    . S $ pd status 0 $ status
+    . S $ pd detail 0 $ detail
+    . S $ pd code 0 $ code
+    @4 reply > req $ status "Content-Type: application/problem+json" jpo $ pd 0
+
+X : deny_err:int req:handle
+    L c @0 code
+    L raw_m @0 msg
+    L m ? = sl $ raw_m 0 "Request denied." $ raw_m
+    ? = $ c 409
+        @5 problem > req 409 "Conflict" "conflict" $ m
+        ? = $ c 400
+            @5 problem > req 400 "Bad Request" "bad_request" $ m
+            ? = $ c 401
+                @5 problem > req 401 "Unauthorized" "unauthorized" $ m
+                ? = $ c 403
+                    @5 problem > req 403 "Forbidden" "forbidden" $ m
+                    ? = $ c 404
+                        @5 problem > req 404 "Not Found" "not_found" $ m
+                        ? = $ c 503
+                            @5 problem > req 503 "Service Unavailable" "service_unavailable" $ m
+                            ? = $ c 504
+                                @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
+                                @5 problem > req 500 "Internal Server Error" "internal_error" $ m
+
+X : auth_user:int req:handle
+    L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
+    ? gt sl $ iap_hdr 0
+        L c1 @2 verify_iap $ iap_hdr env "IAP_AUDIENCE"
+        ? = $ c1 0
+            0
+            @3 set_ctx_str $ req "email" @2 claim $ c1 "email"
+        L auth_hdr hdr $ req "authorization"
+        ? gt sl $ auth_hdr 7
+            L tok ss $ auth_hdr 7 - sl $ auth_hdr 7
+            L c2 @3 verify $ tok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+            ? = $ c2 0
+                0
+                @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
+            @2 fail 401 "Valid IAP or OIDC Bearer token required."
+
+X : require_role:int req:handle wanted:str
+    L email @2 ctx_str $ req "email"
+    ? = $ email 0
+        @2 fail 401 "Authentication required."
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            0
+            L p N CommonEmailParam 1
+            . S $ p email 0 $ email
+            L rows @4 query $ db """
+                SELECT
+                  "id" AS uid, "name" AS uname,
+                  CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
+                  CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
+                FROM "User"
+                WHERE lower("email") = lower(:email)
+                LIMIT 1
+            """ "CommonCallerRow" $ p
+            ? = $ rows 0
+                0
+                ? = sl $ rows 0
+                    @2 fail 403 "User not provisioned."
+                    L uid sc "" G $ rows uid 0
+                    L uname sc "" G $ rows uname 0
+                    L is_admin G $ rows is_admin 0
+                    L is_ext G $ rows is_ext 0
+                    . @3 set_ctx_str $ req "user_id" $ uid
+                    . @3 set_ctx_str $ req "user_name" $ uname
+                    . @3 set_ctx_int $ req "is_admin" $ is_admin
+                    . @3 set_ctx_int $ req "is_ext" $ is_ext
+                    ? @2 str_eq $ wanted "portal"
+                        1
+                        ? @2 str_eq $ wanted "tenant_admin"
+                            ? = $ is_admin 1
+                                1
+                                ? = $ is_ext 1
+                                    1
+                                    @2 fail 403 "Admin or tenant admin access required."
+                            ? = $ is_ext 1
+                                @2 fail 403 "Internal staff access required."
+                                ? @2 str_eq $ wanted "admin"
+                                    ? = $ is_admin 1
+                                        1
+                                        @2 fail 403 "Admin privileges required."
+                                    1
+
+X : h_livez:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
+
+X : h_shallow:int req:handle
+    @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"shallow"}"""
+
+: probe_db:int req:handle check_name:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"connect failed"}}}"""
+        L p N CommonDummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db "SELECT 1 AS ok WHERE :val = 1" "CommonPingRow" $ p
+        ? = $ rows 0
+            @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"error","error":"query failed"}}}"""
+            @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
+
+X : h_readyz:int req:handle
+    @2 probe_db > req "readiness"
+
+X : h_deep:int req:handle
+    @2 probe_db > req "deep"

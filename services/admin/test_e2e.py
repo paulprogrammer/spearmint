@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Positive & negative integration test suite for Spearmint Platform Admin (/api/v2/admin).
 
-Spins up Postgres + IAP JWKS mock + localhost/spearmint-admin:0.1.0 and tests all 11 routes
+Spins up Postgres + IAP JWKS mock + localhost/spearmint-admin:0.1.1 and tests all 11 routes
 in packages/contracts/v2/domains/admin.yaml:
   - Positive: tripartite health probes, PlatformConfig read/patch (with read-only IaC IdP discovery
     and localLoginEnabled=false), ApprovedConnector CRUD (email/mailgun, sms/twilio, richmessage/whatsapp).
@@ -23,7 +23,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.0")
+IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.1")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "admin-iap-ec-1"
