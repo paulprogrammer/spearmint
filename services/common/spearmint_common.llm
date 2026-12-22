@@ -66,6 +66,21 @@ X : deny_err:int req:handle
                                 @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
                                 @5 problem > req 500 "Internal Server Error" "internal_error" $ m
 
+// Extract `session=<jwt>` value from an HTTP Cookie header (exact cookie name match).
+: extract_session_cookie:str cookie_hdr:str
+    ? = sl $ cookie_hdr 0
+        ""
+        L padded sc "; " $ cookie_hdr
+        L idx sf $ padded "; session="
+        ? lt $ idx 0
+            ""
+            L start + $ idx 10
+            L rest ss $ padded $ start - sl $ padded $ start
+            L semi sf $ rest ";"
+            ? lt $ semi 0
+                $ rest
+                ss $ rest 0 $ semi
+
 X : auth_user:int req:handle
     L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
     ? gt sl $ iap_hdr 0
@@ -80,7 +95,13 @@ X : auth_user:int req:handle
             ? = $ c2 0
                 0
                 @3 set_ctx_str $ req "email" @2 claim $ c2 "email"
-            @2 fail 401 "Valid IAP or OIDC Bearer token required."
+            L ctok @1 extract_session_cookie hdr $ req "cookie"
+            ? gt sl $ ctok 0
+                L c3 @3 verify $ ctok env "OIDC_ISSUER" env "OIDC_AUDIENCE"
+                ? = $ c3 0
+                    0
+                    @3 set_ctx_str $ req "email" @2 claim $ c3 "email"
+                @2 fail 401 "Valid IAP, OIDC Bearer token, or session cookie required."
 
 X : require_role:int req:handle wanted:str
     L email @2 ctx_str $ req "email"

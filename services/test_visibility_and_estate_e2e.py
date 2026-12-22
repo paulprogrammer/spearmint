@@ -40,10 +40,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.3")
-TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.8")
-TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.7")
-KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.6")
+IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.4")
+TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.9")
+TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.8")
+KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.7")
 MIGRATE_IMAGE = os.environ.get("MIGRATE_IMAGE", "localhost/spearmint-migrate:0.3.4")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 
@@ -389,14 +389,21 @@ class MultiTenantTruthTableE2ETests(unittest.TestCase):
         return {"x-goog-iap-jwt-assertion": tok}
 
     @classmethod
-    def oidc_bearer(cls, email: str, aud: str = OIDC_CLIENT_ID, exp_offset: int = 600, pem: str = None) -> dict:
+    def oidc_token(cls, email: str, aud: str = OIDC_CLIENT_ID, exp_offset: int = 600, pem: str = None) -> str:
         now = int(time.time())
-        tok = sign_es256_jwt(
+        return sign_es256_jwt(
             pem or cls.oidc_pem,
             OIDC_KID,
             {"iss": cls.oidc_issuer, "aud": aud, "sub": f"oidc:{email}", "email": email, "iat": now - 10, "exp": now + exp_offset},
         )
-        return {"Authorization": f"Bearer {tok}"}
+
+    @classmethod
+    def oidc_bearer(cls, email: str, aud: str = OIDC_CLIENT_ID, exp_offset: int = 600, pem: str = None) -> dict:
+        return {"Authorization": f"Bearer {cls.oidc_token(email, aud=aud, exp_offset=exp_offset, pem=pem)}"}
+
+    @classmethod
+    def session_cookie(cls, email: str, aud: str = OIDC_CLIENT_ID, exp_offset: int = 600, pem: str = None) -> dict:
+        return {"Cookie": f"session={cls.oidc_token(email, aud=aud, exp_offset=exp_offset, pem=pem)}"}
 
     @classmethod
     def _onboard_oidc(cls, code: str, email: str, name: str, groups: list[str]):
@@ -1041,6 +1048,33 @@ class MultiTenantTruthTableE2ETests(unittest.TestCase):
                 st, rh, body = http_req(url, method=method, headers=hdrs, data=payload)
                 self.assertEqual(st, expected, f"got {st}: {body}")
                 self.assertIn("application/problem+json", rh.get("content-type", ""))
+
+    def test_10_direct_httponly_cookie_auth_without_bff_proxy(self):
+        """Zero-pod CDN mode: services authenticate directly via Cookie: session=<jwt> without an Nginx BFF."""
+        alice_tok = self.oidc_token("alice@acme.com")
+        admin_tok = self.oidc_token("admin@barefootcoders.com")
+        cookie_cases = [
+            # Positive: direct session cookie (single cookie and surrounded by other cookies)
+            ("alice_portal_single_cookie", f"{self.tix_base}/api/v2/tickets/portal", {"Cookie": f"session={alice_tok}"}, 200),
+            ("alice_portal_multi_cookie", f"{self.tix_base}/api/v2/tickets/portal", {"Cookie": f"theme=dark; session={alice_tok}; tz=UTC"}, 200),
+            ("admin_estate_tickets_cookie", f"{self.tix_base}/api/v2/tickets", {"Cookie": f"session={admin_tok}"}, 200),
+            ("admin_estate_kb_cookie", f"{self.kb_base}/api/v2/knowledge/articles", {"Cookie": f"foo=bar; session={admin_tok}"}, 200),
+            ("admin_tenancy_cookie", f"{self.ten_base}/api/v2/tenancy/clients", {"Cookie": f"session={admin_tok}"}, 200),
+            # Negative: cookie name spoofing, empty session, malformed, rogue-signed, expired, wrong-aud, external RBAC
+            ("cookie_name_prefix_spoof", f"{self.tix_base}/api/v2/tickets/portal", {"Cookie": f"mysession={alice_tok}"}, 401),
+            ("cookie_empty_after_logout", f"{self.tix_base}/api/v2/tickets/portal", {"Cookie": "session=; theme=dark"}, 401),
+            ("cookie_malformed_jwt", f"{self.tix_base}/api/v2/tickets/portal", {"Cookie": "session=not-a-jwt"}, 401),
+            ("cookie_rogue_sig", f"{self.tix_base}/api/v2/tickets/portal", self.session_cookie("alice@acme.com", pem=self.rogue_pem), 401),
+            ("cookie_expired", f"{self.tix_base}/api/v2/tickets/portal", self.session_cookie("alice@acme.com", exp_offset=-120), 401),
+            ("cookie_wrong_aud", f"{self.tix_base}/api/v2/tickets/portal", self.session_cookie("alice@acme.com", aud="wrong-aud"), 401),
+            ("cookie_external_denied_staff", f"{self.tix_base}/api/v2/tickets", {"Cookie": f"session={alice_tok}"}, 403),
+            ("cookie_external_denied_kb", f"{self.kb_base}/api/v2/knowledge/articles", {"Cookie": f"session={alice_tok}"}, 403),
+        ]
+        for label, url, hdrs, expected in cookie_cases:
+            self.record_cell("direct_cookie_auth")
+            with self.subTest(case=label):
+                st, _, body = http_req(url, headers=hdrs)
+                self.assertEqual(st, expected, f"got {st}: {body}")
 
 
 if __name__ == "__main__":
