@@ -31,6 +31,8 @@ I err fail
 # DummyParam val:int
 # EmailParam email:str
 # KeyParam id:str
+# HostParam host:str
+# ClientTicketParam cid:str tid:str
 # BodyParam payload:str
 # KeyBodyParam id:str payload:str
 # PortalListParam uid:str email:str is_ext:int is_admin:int
@@ -47,10 +49,12 @@ I err fail
 # TimeEntryDto id:str ticketId:str userId:str title:str minutes:int createdAt:str
 # PortalCommentDto id:str text:str authorName:str createdAt:str
 # AdminCommentDto id:str text:str public:bool authorId:str authorName:str externalMessageId:str inReplyToMessageId:str createdAt:str
-# TicketDetail id:str number:int title:str detail:str priority:str isComplete:bool requesterName:str requesterEmail:str assignedToId:str assignedToName:str externalMessageId:str inReplyToMessageId:str businessUnit:json comments:json createdAt:str updatedAt:str
-# TicketSummary id:str number:int title:str detail:str priority:str isComplete:bool requesterName:str requesterEmail:str assignedToId:str assignedToName:str externalMessageId:str inReplyToMessageId:str businessUnit:json createdAt:str updatedAt:str
-# PortalTicketDto id:str number:int title:str detail:str priority:str isComplete:bool businessUnit:json comments:json createdAt:str updatedAt:str
-# PortalTicketSummary id:str number:int title:str detail:str priority:str isComplete:bool businessUnit:json createdAt:str updatedAt:str
+# TicketDetail id:str number:int title:str detail:str priority:str isComplete:bool public:bool requesterName:str requesterEmail:str assignedToId:str assignedToName:str externalMessageId:str inReplyToMessageId:str businessUnit:json comments:json createdAt:str updatedAt:str
+# TicketSummary id:str number:int title:str detail:str priority:str isComplete:bool public:bool requesterName:str requesterEmail:str assignedToId:str assignedToName:str externalMessageId:str inReplyToMessageId:str businessUnit:json createdAt:str updatedAt:str
+# PortalTicketDto id:str number:int title:str detail:str priority:str isComplete:bool public:bool businessUnit:json comments:json createdAt:str updatedAt:str
+# PortalTicketSummary id:str number:int title:str detail:str priority:str isComplete:bool public:bool businessUnit:json createdAt:str updatedAt:str
+# PublicTicketDto id:str number:int title:str detail:str priority:str isComplete:bool businessUnit:json comments:json createdAt:str updatedAt:str
+# PublicTicketSummary id:str number:int title:str detail:str priority:str isComplete:bool businessUnit:json createdAt:str updatedAt:str
 
 // --- Helpers & RFC 9457 Problem Details ---
 
@@ -219,7 +223,30 @@ I err fail
 : h_deep:int req:handle
     @2 probe_db > req "deep"
 
-// --- Shared Typed Projection Queries ---
+// --- Shared Typed Projection & CNAME Tenant Resolution ---
+
+: resolve_host_client_id:str db:handle req:handle
+    L xfh hdr $ req "x-forwarded-host"
+    L raw_h ? gt sl $ xfh 0 $ xfh hdr $ req "host"
+    L p N HostParam 1
+    . S $ p host 0 $ raw_h
+    L rows @4 query $ db """
+        WITH norm AS (
+          SELECT lower(split_part(trim(:host::text), ':', 1)) AS h
+        )
+        SELECT d."clientId" AS id
+        FROM "CustomDomain" d
+        JOIN "Client" c ON c."id" = d."clientId" AND c."active" = true
+        CROSS JOIN norm
+        WHERE lower(d."hostname") = norm.h
+          AND d."status" = 'active'
+        LIMIT 1
+    """ "TextRow" $ p
+    ? = $ rows 0
+        ""
+        ? = sl $ rows 0
+            ""
+            sc "" G $ rows id 0
 
 : query_staff_ticket:TicketDetail db:handle tid:str
     L p N KeyParam 1
@@ -228,7 +255,7 @@ I err fail
         SELECT
           t."id", t."Number" AS number, t."title", t."detail",
           CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-          t."isComplete", t."name" AS "requesterName", t."email" AS "requesterEmail",
+          t."isComplete", t."public", t."name" AS "requesterName", t."email" AS "requesterEmail",
           t."userId" AS "assignedToId", au."name" AS "assignedToName",
           t."linked"->>'externalMessageId' AS "externalMessageId",
           t."linked"->>'inReplyToMessageId' AS "inReplyToMessageId",
@@ -262,7 +289,7 @@ I err fail
         SELECT
           t."id", t."Number" AS number, t."title", t."detail",
           CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-          t."isComplete",
+          t."isComplete", t."public",
           CASE WHEN b."id" IS NOT NULL
             THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
             ELSE null
@@ -284,6 +311,81 @@ I err fail
         WHERE t."id" = :id
     """ "PortalTicketDto" $ p
 
+// --- Public Ticket Browsing Handlers (anonymous, read-only, fail-closed CNAME tenant-segregated) ---
+
+: h_list_public_tickets:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L cid @2 resolve_host_client_id $ db $ req
+        ? = sl $ cid 0
+            @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
+            L p N KeyParam 1
+            . S $ p id 0 $ cid
+            L rows @4 query $ db """
+                SELECT
+                  t."id", t."Number" AS number, t."title", t."detail",
+                  CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+                  t."isComplete",
+                  CASE WHEN b."id" IS NOT NULL
+                    THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                    ELSE null
+                  END AS "businessUnit",
+                  to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+                  to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+                FROM "Ticket" t
+                LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+                LEFT JOIN "Client" c ON c."id" = b."clientId"
+                WHERE t."clientId" = :id AND t."public" = true AND t."hidden" = false
+                ORDER BY t."createdAt" DESC
+            """ "PublicTicketSummary" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
+                @4 reply > req 200 "Content-Type: application/json" $ body
+
+: h_get_public_ticket:int req:handle tid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L cid @2 resolve_host_client_id $ db $ req
+        ? = sl $ cid 0
+            @5 problem > req 404 "Not Found" "tenant_domain_not_found" "No active tenant matches this host."
+            L p N ClientTicketParam 1
+            . S $ p cid 0 $ cid
+            . S $ p tid 0 $ tid
+            L rows @4 query $ db """
+                SELECT
+                  t."id", t."Number" AS number, t."title", t."detail",
+                  CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
+                  t."isComplete",
+                  CASE WHEN b."id" IS NOT NULL
+                    THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
+                    ELSE null
+                  END AS "businessUnit",
+                  COALESCE((
+                    SELECT json_agg(json_build_object(
+                      'id', cm."id", 'text', cm."text",
+                      'authorName', COALESCE(cu."name", 'Support'),
+                      'createdAt', to_char(cm."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    ) ORDER BY cm."createdAt" ASC)
+                    FROM "Comment" cm LEFT JOIN "User" cu ON cu."id" = cm."userId"
+                    WHERE cm."ticketId" = t."id" AND cm."public" = true
+                  ), '[]'::json)::text AS "comments",
+                  to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+                  to_char(t."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+                FROM "Ticket" t
+                LEFT JOIN "BusinessUnit" b ON b."id" = t."businessUnitId"
+                LEFT JOIN "Client" c ON c."id" = b."clientId"
+                WHERE t."id" = :tid AND t."clientId" = :cid AND t."public" = true AND t."hidden" = false
+                LIMIT 1
+            """ "PublicTicketDto" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 404 "Not Found" "ticket_not_found" "Public ticket not found."
+                    @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
+
 // --- Staff Ticket Handlers ---
 
 M "guard" "auth_user"
@@ -298,7 +400,7 @@ M "guard" "require_role:staff"
             SELECT
               t."id", t."Number" AS number, t."title", t."detail",
               CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-              t."isComplete", t."name" AS "requesterName", t."email" AS "requesterEmail",
+              t."isComplete", t."public", t."name" AS "requesterName", t."email" AS "requesterEmail",
               t."userId" AS "assignedToId", au."name" AS "assignedToName",
               t."linked"->>'externalMessageId' AS "externalMessageId",
               t."linked"->>'inReplyToMessageId' AS "inReplyToMessageId",
@@ -339,14 +441,14 @@ M "guard" "require_role:staff"
                   WHERE b."id" = NULLIF(trim(j.d->>'businessUnitId'), '') LIMIT 1
                 )
                 INSERT INTO "Ticket" (
-                  "id", "title", "detail", "priority", "isComplete", "fromImap",
+                  "id", "title", "detail", "priority", "isComplete", "public", "fromImap",
                   "name", "email", "userId", "businessUnitId", "clientId", "linked",
                   "createdAt", "updatedAt"
                 )
                 SELECT
                   gen_random_uuid()::text, trim(j.d->>'title'), NULLIF(j.d->>'detail', ''),
                   CASE WHEN lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE 'normal' END,
-                  false, false,
+                  false, COALESCE((j.d->>'public')::boolean, false), false,
                   NULLIF(trim(j.d->>'requesterName'), ''), NULLIF(trim(j.d->>'requesterEmail'), ''),
                   NULLIF(trim(j.d->>'assignedToId'), ''),
                   (SELECT "id" FROM bu), (SELECT "clientId" FROM bu),
@@ -441,6 +543,7 @@ M "guard" "require_role:staff"
                   "detail" = CASE WHEN jsonb_exists(j.d, 'detail') THEN j.d->>'detail' ELSE t."detail" END,
                   "priority" = CASE WHEN jsonb_exists(j.d, 'priority') AND lower(COALESCE(j.d->>'priority', '')) IN ('low', 'normal', 'high') THEN lower(j.d->>'priority') ELSE t."priority" END,
                   "isComplete" = CASE WHEN jsonb_exists(j.d, 'isComplete') THEN (j.d->>'isComplete')::boolean ELSE t."isComplete" END,
+                  "public" = CASE WHEN jsonb_exists(j.d, 'public') THEN (j.d->>'public')::boolean ELSE t."public" END,
                   "userId" = CASE WHEN jsonb_exists(j.d, 'assignedToId') THEN NULLIF(trim(COALESCE(j.d->>'assignedToId', '')), '') ELSE t."userId" END,
                   "updatedAt" = CURRENT_TIMESTAMP
                 FROM j
@@ -605,7 +708,7 @@ M "guard" "require_role:portal"
             SELECT
               t."id", t."Number" AS number, t."title", t."detail",
               CASE WHEN lower(t."priority") IN ('low', 'normal', 'high') THEN lower(t."priority") ELSE 'normal' END AS priority,
-              t."isComplete",
+              t."isComplete", t."public",
               CASE WHEN b."id" IS NOT NULL
                 THEN json_build_object('id', b."id", 'name', b."name", 'slug', b."slug", 'clientId', c."id", 'clientName', c."name")::text
                 ELSE null
@@ -778,7 +881,7 @@ M "guard" "require_role:portal"
     .
         @1 set_guard_deny deny_err
         .
-            rt env "TICKETS_PORT" 19
+            rt env "TICKETS_PORT" 21
                 "GET" "/livez" h_livez
                 "GET" "/readyz" h_readyz
                 "GET" "/healthz" h_shallow
@@ -786,6 +889,8 @@ M "guard" "require_role:portal"
                 "GET" "/healthz/deep" h_deep
                 "GET" "/api/v2/tickets/metrics" h_metrics
                 "GET" "/api/v2/tickets/by-message/:mid" h_by_message
+                "GET" "/api/v2/tickets/public" h_list_public_tickets
+                "GET" "/api/v2/tickets/public/:tid" h_get_public_ticket
                 "GET" "/api/v2/tickets/portal" h_list_portal_tickets
                 "POST" "/api/v2/tickets/portal" h_create_portal_ticket
                 "GET" "/api/v2/tickets/portal/:tid" h_get_portal_ticket

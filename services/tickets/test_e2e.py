@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.2")
+IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.3")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "tickets-iap-ec-1"
@@ -199,6 +199,13 @@ CREATE TABLE "UserBusinessUnit" (
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY ("userId", "businessUnitId")
 );
+CREATE TYPE "DomainStatus" AS ENUM ('pending_verification', 'active', 'disabled');
+CREATE TABLE "CustomDomain" (
+  "id" TEXT PRIMARY KEY,
+  "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
+  "hostname" TEXT NOT NULL UNIQUE,
+  "status" "DomainStatus" NOT NULL DEFAULT 'pending_verification'
+);
 CREATE TABLE "Ticket" (
   "id" TEXT PRIMARY KEY,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -208,6 +215,8 @@ CREATE TABLE "Ticket" (
   "detail" TEXT,
   "email" TEXT,
   "isComplete" BOOLEAN NOT NULL DEFAULT false,
+  "hidden" BOOLEAN NOT NULL DEFAULT false,
+  "public" BOOLEAN NOT NULL DEFAULT false,
   "priority" TEXT NOT NULL DEFAULT 'normal',
   "linked" JSONB,
   "fromImap" BOOLEAN NOT NULL DEFAULT false,
@@ -237,6 +246,10 @@ CREATE TABLE "TimeTracking" (
 );
 
 INSERT INTO "Client" ("id", "name") VALUES ('c-acme', 'Acme Corp'), ('c-beta', 'Beta LLC');
+INSERT INTO "CustomDomain" ("id", "clientId", "hostname", "status") VALUES
+  ('d-acme', 'c-acme', 'support.acme.com', 'active'),
+  ('d-beta', 'c-beta', 'help.beta.io', 'active'),
+  ('d-pending', 'c-acme', 'pending.acme.com', 'pending_verification');
 INSERT INTO "BusinessUnit" ("id", "clientId", "name", "slug") VALUES
   ('bu-acme-eng', 'c-acme', 'Acme Engineering', 'acme-eng'),
   ('bu-acme-ops', 'c-acme', 'Acme Operations', 'acme-ops'),
@@ -482,6 +495,72 @@ class TicketsServiceE2ETests(unittest.TestCase):
         self.assertEqual(len(json.loads(http_req(f"{self.base}/api/v2/tickets/portal", headers=self.tok_alice)[2])["items"]), 1)
         self.assertEqual(len(json.loads(http_req(f"{self.base}/api/v2/tickets/portal", headers=self.tok_carol)[2])["items"]), 0)
         self.assertEqual(len(json.loads(http_req(f"{self.base}/api/v2/tickets/portal", headers=self.tok_bob)[2])["items"]), 0)
+
+    def test_04_public_ticket_browsing_cname_isolation_and_pii_redaction(self):
+        acme_hdr = {"X-Forwarded-Host": "support.acme.com"}
+        beta_hdr = {"X-Forwarded-Host": "help.beta.io"}
+
+        # Fail-closed: unmapped or pending host -> 404; anonymous POST -> 404 (account required to create)
+        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public")[0], 404)
+        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public", headers={"X-Forwarded-Host": "pending.acme.com"})[0], 404)
+        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public", method="POST", headers={**acme_hdr, "Content-Type": "application/json"}, data=b'{"title":"anon"}')[0], 404)
+
+        # Staff creates a PRIVATE ticket (default public=false) for Acme with requesterEmail PII
+        st, _, body = http_req(
+            f"{self.base}/api/v2/tickets",
+            method="POST",
+            headers={**self.tok_staff, "Content-Type": "application/json"},
+            data=json.dumps({
+                "title": "Public Outage Tracker",
+                "detail": "Investigating API latency",
+                "priority": "high",
+                "businessUnitId": "bu-acme-eng",
+                "requesterName": "VIP User",
+                "requesterEmail": "vip@acme.com",
+            }).encode(),
+        )
+        self.assertEqual(st, 201)
+        t = json.loads(body)
+        tid = t["id"]
+        self.assertFalse(t["public"])
+
+        # Add one public comment and one internal comment
+        http_req(f"{self.base}/api/v2/tickets/{tid}/comments", method="POST", headers={**self.tok_staff, "Content-Type": "application/json"}, data=json.dumps({"text": "Public status update", "public": True}).encode())
+        http_req(f"{self.base}/api/v2/tickets/{tid}/comments", method="POST", headers={**self.tok_staff, "Content-Type": "application/json"}, data=json.dumps({"text": "INTERNAL SECRET NOTE", "public": False}).encode())
+
+        # While private: NOT visible on Acme's public browser
+        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public/{tid}", headers=acme_hdr)[0], 404)
+        self.assertEqual(json.loads(http_req(f"{self.base}/api/v2/tickets/public", headers=acme_hdr)[2])["items"], [])
+
+        # Staff marks ticket public=true
+        st, _, body = http_req(
+            f"{self.base}/api/v2/tickets/{tid}",
+            method="PATCH",
+            headers={**self.tok_staff, "Content-Type": "application/json"},
+            data=json.dumps({"public": True}).encode(),
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(body)["public"])
+
+        # Anonymous browse on Acme CNAME: visible, PII stripped, only public comment included
+        st, _, body = http_req(f"{self.base}/api/v2/tickets/public", headers=acme_hdr)
+        self.assertEqual(st, 200)
+        items = json.loads(body)["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], tid)
+        self.assertNotIn("requesterEmail", items[0])
+        self.assertNotIn("vip@acme.com", body.decode())
+
+        st, _, body = http_req(f"{self.base}/api/v2/tickets/public/{tid}", headers=acme_hdr)
+        self.assertEqual(st, 200)
+        pub_t = json.loads(body)
+        self.assertNotIn("requesterEmail", pub_t)
+        self.assertNotIn("INTERNAL SECRET NOTE", body.decode())
+        self.assertEqual([c["text"] for c in pub_t["comments"]], ["Public status update"])
+
+        # Cross-tenant isolation: Beta CNAME sees 0 items and 404 on Acme's public ticket ID
+        self.assertEqual(json.loads(http_req(f"{self.base}/api/v2/tickets/public", headers=beta_hdr)[2])["items"], [])
+        self.assertEqual(http_req(f"{self.base}/api/v2/tickets/public/{tid}", headers=beta_hdr)[0], 404)
 
 
 if __name__ == "__main__":
