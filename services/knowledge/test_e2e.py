@@ -24,7 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.1")
+IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.2")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "kb-iap-ec-1"
@@ -143,17 +143,31 @@ CREATE TABLE "User" (
   "isAdmin" BOOLEAN NOT NULL DEFAULT false,
   "external_user" BOOLEAN NOT NULL DEFAULT false
 );
+CREATE TABLE "Client" (
+  "id" TEXT PRIMARY KEY,
+  "name" TEXT NOT NULL,
+  "active" BOOLEAN NOT NULL DEFAULT true
+);
+CREATE TYPE "DomainStatus" AS ENUM ('pending_verification', 'active', 'disabled');
+CREATE TABLE "CustomDomain" (
+  "id" TEXT PRIMARY KEY,
+  "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
+  "hostname" TEXT NOT NULL UNIQUE,
+  "status" "DomainStatus" NOT NULL DEFAULT 'pending_verification'
+);
 CREATE TABLE "knowledgeBase" (
   "id" TEXT PRIMARY KEY,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "clientId" TEXT NOT NULL REFERENCES "Client"("id") ON DELETE CASCADE,
   "title" TEXT NOT NULL,
-  "slug" TEXT NOT NULL UNIQUE,
+  "slug" TEXT NOT NULL,
   "content" TEXT NOT NULL,
   "tags" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
   "author" TEXT NOT NULL,
   "public" BOOLEAN NOT NULL DEFAULT false,
-  "ticketId" TEXT
+  "ticketId" TEXT,
+  UNIQUE ("clientId", "slug")
 );
 CREATE TABLE "Notes" (
   "id" TEXT PRIMARY KEY,
@@ -164,6 +178,17 @@ CREATE TABLE "Notes" (
   "Favourited" BOOLEAN NOT NULL DEFAULT false,
   "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE
 );
+
+INSERT INTO "Client" ("id", "name", "active") VALUES
+  ('c-acme', 'Acme Corp', true),
+  ('c-beta', 'Beta Health', true),
+  ('c-inactive', 'Inactive Co', false);
+
+INSERT INTO "CustomDomain" ("id", "clientId", "hostname", "status") VALUES
+  ('d-acme', 'c-acme', 'support.acme.com', 'active'),
+  ('d-beta', 'c-beta', 'help.beta.io', 'active'),
+  ('d-pending', 'c-acme', 'pending.acme.com', 'pending_verification'),
+  ('d-inactive', 'c-inactive', 'help.inactive.com', 'active');
 
 INSERT INTO "User" ("id", "name", "email", "isAdmin", "external_user") VALUES
   ('u-admin', 'Admin', 'admin@barefootcoders.com', true, false),
@@ -238,8 +263,11 @@ class KnowledgeServiceE2ETests(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertTrue(json.loads(body)["healthy"])
 
-        # Unauthenticated -> 401 on staff routes, 200 on public KB
-        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles")[0], 200)
+        # Unauthenticated -> 401 on staff routes; fail-closed 404 on unmapped/pending/inactive hosts; 200 on active CNAME
+        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles")[0], 404)
+        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles", headers={"X-Forwarded-Host": "pending.acme.com"})[0], 404)
+        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles", headers={"X-Forwarded-Host": "help.inactive.com"})[0], 404)
+        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles", headers={"X-Forwarded-Host": "support.acme.com:443"})[0], 200)
         self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/articles")[0], 401)
         self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/notebooks")[0], 401)
 
@@ -247,61 +275,94 @@ class KnowledgeServiceE2ETests(unittest.TestCase):
         self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/articles", headers=self.tok_ext)[0], 403)
         self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/notebooks", headers=self.tok_ext)[0], 403)
 
-    def test_02_articles_positive_and_negative_cases(self):
-        # Negative: missing body -> 400
+    def test_02_articles_positive_negative_and_cname_isolation(self):
+        acme_hdr = {"X-Forwarded-Host": "support.acme.com"}
+        beta_hdr = {"X-Forwarded-Host": "help.beta.io"}
+
+        # Negative: missing body or missing clientId -> 400
         st, _, _ = http_req(
             f"{self.base}/api/v2/knowledge/articles",
             method="POST",
             headers={**self.tok_staff_a, "Content-Type": "application/json"},
-            data=json.dumps({"title": "Missing body"}).encode(),
+            data=json.dumps({"clientId": "c-acme", "title": "Missing body"}).encode(),
+        )
+        self.assertEqual(st, 400)
+        st, _, _ = http_req(
+            f"{self.base}/api/v2/knowledge/articles",
+            method="POST",
+            headers={**self.tok_staff_a, "Content-Type": "application/json"},
+            data=json.dumps({"title": "Missing clientId", "body": "no tenant"}).encode(),
         )
         self.assertEqual(st, 400)
 
-        # Positive: staff creates a DRAFT article (published=false)
+        # Positive: staff creates a DRAFT article for Acme
         st, _, body = http_req(
             f"{self.base}/api/v2/knowledge/articles",
             method="POST",
             headers={**self.tok_staff_a, "Content-Type": "application/json"},
-            data=json.dumps({"title": "VPN Reset Guide", "body": "Step 1: reconnect", "tags": ["vpn", "network"], "published": False}).encode(),
+            data=json.dumps({"clientId": "c-acme", "title": "VPN Reset Guide", "body": "Acme Step 1", "tags": ["vpn", "network"], "published": False}).encode(),
         )
         self.assertEqual(st, 201, f"Create draft failed: {st} {body}")
         art = json.loads(body)
         aid = art["id"]
+        self.assertEqual(art["clientId"], "c-acme")
+        self.assertEqual(art["clientName"], "Acme Corp")
         self.assertEqual(art["slug"], "vpn-reset-guide")
         self.assertFalse(art["published"])
         self.assertEqual(art["tags"], ["vpn", "network"])
 
-        # Negative: draft MUST NOT appear on public endpoints (404 by slug, 0 items in list)
-        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles/vpn-reset-guide")[0], 404)
-        pub_list = json.loads(http_req(f"{self.base}/api/v2/knowledge/public/articles")[2])
+        # Negative: draft MUST NOT appear on Acme's public endpoints
+        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles/vpn-reset-guide", headers=acme_hdr)[0], 404)
+        pub_list = json.loads(http_req(f"{self.base}/api/v2/knowledge/public/articles", headers=acme_hdr)[2])
         self.assertEqual(pub_list["items"], [])
 
-        # Positive: staff list DOES see the draft
-        staff_list = json.loads(http_req(f"{self.base}/api/v2/knowledge/articles", headers=self.tok_staff_a)[2])
-        self.assertEqual(len(staff_list["items"]), 1)
+        # Positive: Beta can publish an article with the EXACT SAME SLUG (tenant-scoped uniqueness!)
+        st, _, body = http_req(
+            f"{self.base}/api/v2/knowledge/articles",
+            method="POST",
+            headers={**self.tok_staff_a, "Content-Type": "application/json"},
+            data=json.dumps({"clientId": "c-beta", "title": "Beta VPN Guide", "slug": "vpn-reset-guide", "body": "Beta Step 1", "published": True}).encode(),
+        )
+        self.assertEqual(st, 201, f"Beta same-slug create failed: {st} {body}")
+        beta_art = json.loads(body)
+        self.assertEqual(beta_art["clientId"], "c-beta")
 
-        # Negative: duplicate slug -> 409 Conflict
+        # Positive: Beta's CNAME sees Beta's article; Acme's CNAME still sees 0 (draft hidden, no cross-tenant leak!)
+        st, _, body = http_req(f"{self.base}/api/v2/knowledge/public/articles/vpn-reset-guide", headers=beta_hdr)
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["body"], "Beta Step 1")
+        self.assertEqual(http_req(f"{self.base}/api/v2/knowledge/public/articles/vpn-reset-guide", headers=acme_hdr)[0], 404)
+
+        # Positive: staff list sees BOTH tenants' articles (cross-tenant service-provider view)
+        staff_list = json.loads(http_req(f"{self.base}/api/v2/knowledge/articles", headers=self.tok_staff_a)[2])
+        self.assertEqual(len(staff_list["items"]), 2)
+
+        # Negative: duplicate slug within the SAME tenant (Acme) -> 409 Conflict
         st, _, _ = http_req(
             f"{self.base}/api/v2/knowledge/articles",
             method="POST",
             headers={**self.tok_staff_a, "Content-Type": "application/json"},
-            data=json.dumps({"title": "Duplicate", "slug": "vpn-reset-guide", "body": "dup"}).encode(),
+            data=json.dumps({"clientId": "c-acme", "title": "Duplicate", "slug": "vpn-reset-guide", "body": "dup"}).encode(),
         )
         self.assertEqual(st, 409)
 
-        # Positive: publish via PATCH -> now visible on public endpoints
+        # Positive: publish Acme's article -> Acme sees Acme's body, Beta still sees Beta's body
         st, _, body = http_req(
             f"{self.base}/api/v2/knowledge/articles/{aid}",
             method="PATCH",
             headers={**self.tok_staff_a, "Content-Type": "application/json"},
-            data=json.dumps({"published": True, "body": "Step 1: reboot router"}).encode(),
+            data=json.dumps({"published": True, "body": "Acme Step 1: reboot router"}).encode(),
         )
         self.assertEqual(st, 200)
         self.assertTrue(json.loads(body)["published"])
 
-        st, _, body = http_req(f"{self.base}/api/v2/knowledge/public/articles/vpn-reset-guide")
+        st, _, body = http_req(f"{self.base}/api/v2/knowledge/public/articles/vpn-reset-guide", headers=acme_hdr)
         self.assertEqual(st, 200)
-        self.assertEqual(json.loads(body)["body"], "Step 1: reboot router")
+        self.assertEqual(json.loads(body)["body"], "Acme Step 1: reboot router")
+        acme_items = json.loads(http_req(f"{self.base}/api/v2/knowledge/public/articles", headers=acme_hdr)[2])["items"]
+        self.assertEqual([i["clientId"] for i in acme_items], ["c-acme"])
+        beta_items = json.loads(http_req(f"{self.base}/api/v2/knowledge/public/articles", headers=beta_hdr)[2])["items"]
+        self.assertEqual([i["clientId"] for i in beta_items], ["c-beta"])
 
         # Negative: update unknown article -> 404; non-admin staff DELETE -> 403
         st, _, _ = http_req(
