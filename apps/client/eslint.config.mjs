@@ -42,6 +42,7 @@ export default [
   {
     ignores: [
       "dist/**",
+      "e2e/**",
       "node_modules/**",
       "public/**",
       "*.config.*",
