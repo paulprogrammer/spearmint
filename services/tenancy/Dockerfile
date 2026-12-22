@@ -11,7 +11,7 @@
 #   podman build --platform linux/amd64 \
 #     -f services/tenancy/Dockerfile \
 #     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1 \
-#     -t localhost/spearmint-tenancy:0.1.6 .
+#     -t localhost/spearmint-tenancy:0.1.7 .
 
 ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1
 

@@ -10,8 +10,11 @@
 
 I http reply
 I http body
+I http fetch
 I http set_ctx_str
+I http set_ctx_int
 I http ctx_str
+I http ctx_int
 I http set_guard_deny
 I bytes to_str
 I jose verify_iap
@@ -35,9 +38,12 @@ I err fail
 # KeyBodyParam id:str payload:str
 # ProblemDetails type:str title:str status:int detail:str code:str
 # PingRow ok:int
-# CallerRow is_admin:int is_ext:int
+# CallerRow uid:str is_admin:int is_ext:int
 # CountRow total:int
 # TextRow id:str
+# HostParam host:str def_iss:str def_cid:str def_auth:str def_lbl:str iap_on:int iap_url:str
+# JsonOutRow payload:json
+# DomainVerifyRow id:str hostname:str token:str clientId:str
 # ClientDetail id:str name:str email:str contactName:str number:str notes:str active:bool createdAt:str businessUnits:json
 # BuDetail id:str clientId:str name:str slug:str oidcGroup:str active:bool memberCount:int ticketCount:int members:json createdAt:str
 # BuSummary id:str clientId:str name:str slug:str oidcGroup:str active:bool memberCount:int ticketCount:int createdAt:str
@@ -110,6 +116,7 @@ I err fail
             . S $ p email 0 $ email
             L rows @4 query $ db """
                 SELECT
+                  "id" AS uid,
                   CASE WHEN "isAdmin" THEN 1 ELSE 0 END AS is_admin,
                   CASE WHEN "external_user" THEN 1 ELSE 0 END AS is_ext
                 FROM "User"
@@ -120,13 +127,25 @@ I err fail
                 0
                 ? = sl $ rows 0
                     @2 fail 403 "User not provisioned."
-                    ? = G $ rows is_ext 0 1
-                        @2 fail 403 "Internal staff access required."
-                        ? @2 str_eq $ wanted "admin"
-                            ? = G $ rows is_admin 0 1
-                                1
-                                @2 fail 403 "Admin access required."
+                    L uid sc "" G $ rows uid 0
+                    L is_admin G $ rows is_admin 0
+                    L is_ext G $ rows is_ext 0
+                    . @3 set_ctx_str $ req "user_id" $ uid
+                    . @3 set_ctx_int $ req "is_admin" $ is_admin
+                    . @3 set_ctx_int $ req "is_ext" $ is_ext
+                    ? @2 str_eq $ wanted "tenant_admin"
+                        ? = $ is_admin 1
                             1
+                            ? = $ is_ext 1
+                                1
+                                @2 fail 403 "Admin or tenant admin access required."
+                        ? = $ is_ext 1
+                            @2 fail 403 "Internal staff access required."
+                            ? @2 str_eq $ wanted "admin"
+                                ? = $ is_admin 1
+                                    1
+                                    @2 fail 403 "Admin access required."
+                                1
 
 // --- Tripartite Health & Readiness Probes (public) ---
 
@@ -586,16 +605,616 @@ M "guard" "require_role:admin"
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in tenancy domain."
 
+// --- White-Label Helpers: Tenant-Admin Client Scope Check ---
+
+: can_manage_client:int db:handle req:handle cid:str
+    ? = @2 ctx_int $ req "is_admin" 1
+        1
+        L uid @2 ctx_str $ req "user_id"
+        L p N TwoKeyParam 1
+        . S $ p buid 0 $ cid
+        . S $ p uid 0 $ uid
+        L r @4 query $ db """
+            SELECT COUNT(*)::int AS total
+            FROM "UserBusinessUnit" ubu
+            JOIN "BusinessUnit" bu ON bu."id" = ubu."businessUnitId"
+            WHERE bu."clientId" = :buid AND ubu."userId" = :uid AND bu."active" = true
+        """ "CountRow" $ p
+        ? = $ r 0
+            0
+            ? gt G $ r total 0 0
+                1
+                0
+
+// --- Public White-Label CNAME Resolution (/api/v2/tenancy/resolve) ---
+
+: h_resolve:int req:handle
+    L xfh hdr $ req "x-forwarded-host"
+    L raw_h ? gt sl $ xfh 0 $ xfh hdr $ req "host"
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L dp N DummyParam 1
+        . S $ dp val 0 1
+        L _ @3 exec $ db """
+            INSERT INTO "PlatformConfig" ("id", "createdAt", "updatedAt")
+            VALUES ('default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT ("id") DO NOTHING
+        """ $ dp
+        L p N HostParam 1
+        . S $ p host 0 $ raw_h
+        . S $ p def_iss 0 env "OIDC_ISSUER"
+        . S $ p def_cid 0 env "OIDC_AUDIENCE"
+        . S $ p def_auth 0 env "OIDC_AUTHORIZATION_URL"
+        L raw_lbl env "OIDC_BUTTON_LABEL"
+        . S $ p def_lbl 0 ? = sl $ raw_lbl 0 "Sign in with SSO" $ raw_lbl
+        . S $ p iap_on 0 ? @2 str_eq env "IAP_ENABLED" "true" 1 0
+        L raw_iap_url env "IAP_LOGIN_URL"
+        . S $ p iap_url 0 ? = sl $ raw_iap_url 0 "/api/v2/identity/auth/iap/login" $ raw_iap_url
+        L rows @4 query $ db """
+            WITH norm AS (
+              SELECT lower(split_part(trim(:host::text), ':', 1)) AS h
+            ),
+            pc AS (
+              SELECT * FROM "PlatformConfig" WHERE "id" = 'default' LIMIT 1
+            ),
+            dom AS (
+              SELECT d.*
+              FROM "CustomDomain" d, norm
+              WHERE lower(d."hostname") = norm.h AND d."status" = 'active'
+              LIMIT 1
+            ),
+            br AS (
+              SELECT cb.*
+              FROM "ClientBrand" cb
+              JOIN dom ON dom."clientId" = cb."clientId"
+              LIMIT 1
+            )
+            SELECT json_build_object(
+              'hostname', norm.h,
+              'matchedDomain', (SELECT COUNT(*) > 0 FROM dom),
+              'clientId', (SELECT "clientId" FROM dom),
+              'defaultBusinessUnitId', (SELECT "defaultBusinessUnitId" FROM dom),
+              'surface', COALESCE((SELECT "surface"::text FROM dom), 'both'),
+              'brand', json_build_object(
+                'siteName', COALESCE((SELECT "siteName" FROM br), pc."defaultSiteName"),
+                'title', COALESCE((SELECT "title" FROM br), pc."defaultTitle"),
+                'subtitle', COALESCE((SELECT "subtitle" FROM br), pc."defaultSubtitle"),
+                'logoUrl', COALESCE((SELECT "logoUrl" FROM br), pc."defaultLogoUrl"),
+                'faviconUrl', COALESCE((SELECT "faviconUrl" FROM br), pc."defaultFaviconUrl"),
+                'primaryColor', COALESCE((SELECT "primaryColor" FROM br), pc."defaultPrimaryColor"),
+                'accentColor', COALESCE((SELECT "accentColor" FROM br), pc."defaultAccentColor"),
+                'footerText', COALESCE((SELECT "footerText" FROM br), pc."defaultFooterText"),
+                'supportEmail', COALESCE((SELECT "supportEmail" FROM br), pc."defaultSupportEmail"),
+                'customCss', COALESCE((SELECT "customCss" FROM br), pc."defaultCustomCss")
+              ),
+              'auth', json_build_object(
+                'localLoginEnabled', false,
+                'iapEnabled', (:iap_on::int = 1),
+                'iapLoginUrl', :iap_url::text,
+                'oidc', json_build_object(
+                  'issuer', COALESCE((SELECT "oidcIssuer" FROM br), NULLIF(:def_iss::text, ''), pc."defaultOidcIssuer"),
+                  'clientId', COALESCE((SELECT "oidcClientId" FROM br), NULLIF(:def_cid::text, ''), pc."defaultOidcClientId"),
+                  'authorizationUrl', COALESCE((SELECT "oidcAuthorizationUrl" FROM br), NULLIF(:def_auth::text, ''), pc."defaultOidcAuthorizationUrl"),
+                  'buttonLabel', COALESCE((SELECT "oidcButtonLabel" FROM br), NULLIF(:def_lbl::text, ''), pc."defaultOidcButtonLabel")
+                )
+              ),
+              'kbScope', json_build_object(
+                'includeGlobal', true,
+                'clientId', (SELECT "clientId" FROM dom)
+              ),
+              'telemetry', json_build_object(
+                'enabled', pc."telemetryEnabled",
+                'otlpEndpoint', pc."telemetryOtlpEndpoint",
+                'sampleRate', pc."telemetrySampleRate"
+              )
+            )::text AS payload
+            FROM norm, pc
+        """ "JsonOutRow" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+// --- 1:1 Client Brand (/api/v2/tenancy/clients/:cid/brand) ---
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_get_client_brand:int req:handle cid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        ? = @3 can_manage_client $ db $ req $ cid 0
+            @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to view this client's brand."
+            L p N KeyParam 1
+            . S $ p id 0 $ cid
+            L rows @4 query $ db """
+                SELECT json_build_object(
+                  'clientId', c."id",
+                  'skin', json_build_object(
+                    'siteName', COALESCE(cb."siteName", COALESCE(pc."defaultSiteName", 'Spearmint')),
+                    'title', COALESCE(cb."title", COALESCE(pc."defaultTitle", 'Support & Help Center')),
+                    'subtitle', COALESCE(cb."subtitle", pc."defaultSubtitle"),
+                    'logoUrl', COALESCE(cb."logoUrl", pc."defaultLogoUrl"),
+                    'faviconUrl', COALESCE(cb."faviconUrl", pc."defaultFaviconUrl"),
+                    'primaryColor', COALESCE(cb."primaryColor", COALESCE(pc."defaultPrimaryColor", '#0f766e')),
+                    'accentColor', COALESCE(cb."accentColor", COALESCE(pc."defaultAccentColor", '#14b8a6')),
+                    'footerText', COALESCE(cb."footerText", pc."defaultFooterText"),
+                    'supportEmail', COALESCE(cb."supportEmail", pc."defaultSupportEmail"),
+                    'customCss', COALESCE(cb."customCss", pc."defaultCustomCss")
+                  ),
+                  'oidcIssuer', cb."oidcIssuer",
+                  'oidcClientId', cb."oidcClientId",
+                  'oidcAuthorizationUrl', cb."oidcAuthorizationUrl",
+                  'oidcButtonLabel', cb."oidcButtonLabel",
+                  'updatedAt', to_char(COALESCE(cb."updatedAt", c."updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                )::text AS payload
+                FROM "Client" c
+                LEFT JOIN "ClientBrand" cb ON cb."clientId" = c."id"
+                LEFT JOIN "PlatformConfig" pc ON pc."id" = 'default'
+                WHERE c."id" = :id
+                LIMIT 1
+            """ "JsonOutRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
+                    @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_upsert_client_brand:int req:handle cid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            ? = @3 can_manage_client $ db $ req $ cid 0
+                @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to manage this client's brand."
+                L p N KeyBodyParam 1
+                . S $ p id 0 $ cid
+                . S $ p payload 0 $ bstr
+                L rows @4 query $ db """
+                    WITH j AS (SELECT :payload::jsonb AS d),
+                    c_ok AS (SELECT "id" FROM "Client" WHERE "id" = :id),
+                    up AS (
+                      INSERT INTO "ClientBrand" (
+                        "id", "createdAt", "updatedAt", "clientId",
+                        "siteName", "title", "subtitle", "logoUrl", "faviconUrl",
+                        "primaryColor", "accentColor", "footerText", "supportEmail", "customCss",
+                        "oidcIssuer", "oidcClientId", "oidcAuthorizationUrl", "oidcButtonLabel"
+                      )
+                      SELECT
+                        gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, c_ok."id",
+                        trim(j.d->'skin'->>'siteName'),
+                        trim(j.d->'skin'->>'title'),
+                        j.d->'skin'->>'subtitle',
+                        j.d->'skin'->>'logoUrl',
+                        j.d->'skin'->>'faviconUrl',
+                        COALESCE(NULLIF(trim(j.d->'skin'->>'primaryColor'), ''), '#0f766e'),
+                        COALESCE(NULLIF(trim(j.d->'skin'->>'accentColor'), ''), '#14b8a6'),
+                        j.d->'skin'->>'footerText',
+                        j.d->'skin'->>'supportEmail',
+                        j.d->'skin'->>'customCss',
+                        NULLIF(trim(COALESCE(j.d->>'oidcIssuer', '')), ''),
+                        NULLIF(trim(COALESCE(j.d->>'oidcClientId', '')), ''),
+                        NULLIF(trim(COALESCE(j.d->>'oidcAuthorizationUrl', '')), ''),
+                        NULLIF(trim(COALESCE(j.d->>'oidcButtonLabel', '')), '')
+                      FROM j, c_ok
+                      WHERE length(trim(COALESCE(j.d->'skin'->>'siteName', ''))) > 0
+                        AND length(trim(COALESCE(j.d->'skin'->>'title', ''))) > 0
+                      ON CONFLICT ("clientId") DO UPDATE SET
+                        "siteName" = EXCLUDED."siteName",
+                        "title" = EXCLUDED."title",
+                        "subtitle" = EXCLUDED."subtitle",
+                        "logoUrl" = EXCLUDED."logoUrl",
+                        "faviconUrl" = EXCLUDED."faviconUrl",
+                        "primaryColor" = EXCLUDED."primaryColor",
+                        "accentColor" = EXCLUDED."accentColor",
+                        "footerText" = EXCLUDED."footerText",
+                        "supportEmail" = EXCLUDED."supportEmail",
+                        "customCss" = EXCLUDED."customCss",
+                        "oidcIssuer" = EXCLUDED."oidcIssuer",
+                        "oidcClientId" = EXCLUDED."oidcClientId",
+                        "oidcAuthorizationUrl" = EXCLUDED."oidcAuthorizationUrl",
+                        "oidcButtonLabel" = EXCLUDED."oidcButtonLabel",
+                        "updatedAt" = CURRENT_TIMESTAMP
+                      RETURNING *
+                    )
+                    SELECT json_build_object(
+                      'clientId', up."clientId",
+                      'skin', json_build_object(
+                        'siteName', up."siteName",
+                        'title', up."title",
+                        'subtitle', up."subtitle",
+                        'logoUrl', up."logoUrl",
+                        'faviconUrl', up."faviconUrl",
+                        'primaryColor', up."primaryColor",
+                        'accentColor', up."accentColor",
+                        'footerText', up."footerText",
+                        'supportEmail', up."supportEmail",
+                        'customCss', up."customCss"
+                      ),
+                      'oidcIssuer', up."oidcIssuer",
+                      'oidcClientId', up."oidcClientId",
+                      'oidcAuthorizationUrl', up."oidcAuthorizationUrl",
+                      'oidcButtonLabel', up."oidcButtonLabel",
+                      'updatedAt', to_char(up."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )::text AS payload
+                    FROM up
+                """ "JsonOutRow" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    ? = sl $ rows 0
+                        @5 problem > req 400 "Bad Request" "invalid_brand" "Client not found or skin.siteName and skin.title are required."
+                        @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_delete_client_brand:int req:handle cid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        ? = @3 can_manage_client $ db $ req $ cid 0
+            @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to delete this client's brand."
+            L p N KeyParam 1
+            . S $ p id 0 $ cid
+            L n @3 exec $ db """DELETE FROM "ClientBrand" WHERE "clientId" = :id""" $ p
+            ? lt $ n 0
+                @1 deny_err > req
+                ? = $ n 0
+                    @5 problem > req 404 "Not Found" "brand_not_found" "Client brand override not found."
+                    @4 reply > req 204 "" ""
+
+// --- Custom CNAME Domains (/api/v2/tenancy/domains & /clients/:cid/domains) ---
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_list_all_domains:int req:handle
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L p N DummyParam 1
+        . S $ p val 0 1
+        L rows @4 query $ db """
+            SELECT json_build_object(
+              'items', COALESCE(json_agg(json_build_object(
+                'id', d."id",
+                'clientId', d."clientId",
+                'defaultBusinessUnitId', d."defaultBusinessUnitId",
+                'hostname', d."hostname",
+                'surface', d."surface"::text,
+                'status', d."status"::text,
+                'verificationToken', d."verificationToken",
+                'verifiedBy', d."verifiedBy",
+                'overrideReason', d."overrideReason",
+                'verifiedAt', CASE WHEN d."verifiedAt" IS NULL THEN NULL ELSE to_char(d."verifiedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+                'dnsInstructions', json_build_object(
+                  'txtHost', '_spearmint-verify.' || d."hostname",
+                  'txtValue', d."verificationToken",
+                  'cnameTarget', COALESCE(pc."cnameTarget", 'tickets.barefootcoders.com')
+                ),
+                'createdAt', to_char(d."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                'updatedAt', to_char(d."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+              ) ORDER BY d."createdAt" DESC), '[]'::json)
+            )::text AS payload
+            FROM "CustomDomain" d
+            LEFT JOIN "PlatformConfig" pc ON pc."id" = 'default'
+            WHERE :val = 1
+        """ "JsonOutRow" $ p
+        ? = $ rows 0
+            @1 deny_err > req
+            @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_list_client_domains:int req:handle cid:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        ? = @3 can_manage_client $ db $ req $ cid 0
+            @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to view domains for this client."
+            L p N KeyParam 1
+            . S $ p id 0 $ cid
+            L rows @4 query $ db """
+                SELECT json_build_object(
+                  'items', COALESCE(json_agg(json_build_object(
+                    'id', d."id",
+                    'clientId', d."clientId",
+                    'defaultBusinessUnitId', d."defaultBusinessUnitId",
+                    'hostname', d."hostname",
+                    'surface', d."surface"::text,
+                    'status', d."status"::text,
+                    'verificationToken', d."verificationToken",
+                    'verifiedBy', d."verifiedBy",
+                    'overrideReason', d."overrideReason",
+                    'verifiedAt', CASE WHEN d."verifiedAt" IS NULL THEN NULL ELSE to_char(d."verifiedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+                    'dnsInstructions', json_build_object(
+                      'txtHost', '_spearmint-verify.' || d."hostname",
+                      'txtValue', d."verificationToken",
+                      'cnameTarget', COALESCE(pc."cnameTarget", 'tickets.barefootcoders.com')
+                    ),
+                    'createdAt', to_char(d."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                    'updatedAt', to_char(d."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                  ) ORDER BY d."createdAt" DESC), '[]'::json)
+                )::text AS payload
+                FROM "CustomDomain" d
+                LEFT JOIN "PlatformConfig" pc ON pc."id" = 'default'
+                WHERE d."clientId" = :id
+            """ "JsonOutRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_create_client_domain:int req:handle cid:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            ? = @3 can_manage_client $ db $ req $ cid 0
+                @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to register domains for this client."
+                L p N KeyBodyParam 1
+                . S $ p id 0 $ cid
+                . S $ p payload 0 $ bstr
+                L rows @4 query $ db """
+                    WITH j AS (SELECT :payload::jsonb AS d),
+                    c_ok AS (SELECT "id" FROM "Client" WHERE "id" = :id),
+                    ins AS (
+                      INSERT INTO "CustomDomain" (
+                        "id", "createdAt", "updatedAt", "hostname", "surface", "status",
+                        "verificationToken", "clientId", "defaultBusinessUnitId"
+                      )
+                      SELECT
+                        gen_random_uuid()::text, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                        lower(trim(j.d->>'hostname')),
+                        COALESCE(NULLIF(trim(j.d->>'surface'), ''), 'both')::"DomainSurface",
+                        'pending'::"DomainStatus",
+                        'spearmint-verify-' || replace(gen_random_uuid()::text, '-', ''),
+                        c_ok."id",
+                        NULLIF(trim(COALESCE(j.d->>'defaultBusinessUnitId', '')), '')
+                      FROM j, c_ok
+                      WHERE lower(trim(COALESCE(j.d->>'hostname', ''))) ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$'
+                      RETURNING *
+                    )
+                    SELECT json_build_object(
+                      'id', ins."id",
+                      'clientId', ins."clientId",
+                      'defaultBusinessUnitId', ins."defaultBusinessUnitId",
+                      'hostname', ins."hostname",
+                      'surface', ins."surface"::text,
+                      'status', ins."status"::text,
+                      'verificationToken', ins."verificationToken",
+                      'verifiedBy', ins."verifiedBy",
+                      'overrideReason', ins."overrideReason",
+                      'verifiedAt', NULL,
+                      'dnsInstructions', json_build_object(
+                        'txtHost', '_spearmint-verify.' || ins."hostname",
+                        'txtValue', ins."verificationToken",
+                        'cnameTarget', COALESCE((SELECT "cnameTarget" FROM "PlatformConfig" WHERE "id" = 'default'), 'tickets.barefootcoders.com')
+                      ),
+                      'createdAt', to_char(ins."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                      'updatedAt', to_char(ins."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )::text AS payload
+                    FROM ins
+                """ "JsonOutRow" $ p
+                ? = $ rows 0
+                    @1 deny_err > req
+                    ? = sl $ rows 0
+                        @5 problem > req 400 "Bad Request" "invalid_domain" "Valid hostname and existing clientId are required."
+                        @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_update_domain:int req:handle did:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Request body is required."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L lp N KeyParam 1
+            . S $ lp id 0 $ did
+            L own @4 query $ db """SELECT "id", "hostname", "verificationToken" AS token, "clientId" FROM "CustomDomain" WHERE "id" = :id LIMIT 1""" "DomainVerifyRow" $ lp
+            ? = $ own 0
+                @1 deny_err > req
+                ? = sl $ own 0
+                    @5 problem > req 404 "Not Found" "domain_not_found" "Custom domain not found."
+                    L cid sc "" G $ own clientId 0
+                    ? = @3 can_manage_client $ db $ req $ cid 0
+                        @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to update this domain."
+                        L p N KeyBodyParam 1
+                        . S $ p id 0 $ did
+                        . S $ p payload 0 $ bstr
+                        L rows @4 query $ db """
+                            WITH j AS (SELECT :payload::jsonb AS d)
+                            UPDATE "CustomDomain" dom
+                            SET
+                              "defaultBusinessUnitId" = CASE WHEN jsonb_exists(j.d, 'defaultBusinessUnitId') THEN NULLIF(trim(COALESCE(j.d->>'defaultBusinessUnitId', '')), '') ELSE dom."defaultBusinessUnitId" END,
+                              "surface" = COALESCE(NULLIF(trim(j.d->>'surface'), '')::"DomainSurface", dom."surface"),
+                              "status" = CASE
+                                WHEN NULLIF(trim(j.d->>'status'), '') IN ('active', 'disabled') AND dom."verifiedAt" IS NOT NULL THEN trim(j.d->>'status')::"DomainStatus"
+                                ELSE dom."status"
+                              END,
+                              "updatedAt" = CURRENT_TIMESTAMP
+                            FROM j
+                            WHERE dom."id" = :id
+                            RETURNING json_build_object(
+                              'id', dom."id",
+                              'clientId', dom."clientId",
+                              'defaultBusinessUnitId', dom."defaultBusinessUnitId",
+                              'hostname', dom."hostname",
+                              'surface', dom."surface"::text,
+                              'status', dom."status"::text,
+                              'verificationToken', dom."verificationToken",
+                              'verifiedBy', dom."verifiedBy",
+                              'overrideReason', dom."overrideReason",
+                              'verifiedAt', CASE WHEN dom."verifiedAt" IS NULL THEN NULL ELSE to_char(dom."verifiedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+                              'dnsInstructions', json_build_object(
+                                'txtHost', '_spearmint-verify.' || dom."hostname",
+                                'txtValue', dom."verificationToken",
+                                'cnameTarget', COALESCE((SELECT "cnameTarget" FROM "PlatformConfig" WHERE "id" = 'default'), 'tickets.barefootcoders.com')
+                              ),
+                              'createdAt', to_char(dom."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                              'updatedAt', to_char(dom."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                            )::text AS payload
+                        """ "JsonOutRow" $ p
+                        ? = $ rows 0
+                            @1 deny_err > req
+                            @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_delete_domain:int req:handle did:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    ? = $ db 0
+        @1 deny_err > req
+        L lp N KeyParam 1
+        . S $ lp id 0 $ did
+        L own @4 query $ db """SELECT "id", "hostname", "verificationToken" AS token, "clientId" FROM "CustomDomain" WHERE "id" = :id LIMIT 1""" "DomainVerifyRow" $ lp
+        ? = $ own 0
+            @1 deny_err > req
+            ? = sl $ own 0
+                @5 problem > req 404 "Not Found" "domain_not_found" "Custom domain not found."
+                L cid sc "" G $ own clientId 0
+                ? = @3 can_manage_client $ db $ req $ cid 0
+                    @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to delete this domain."
+                    L _ @3 exec $ db """DELETE FROM "CustomDomain" WHERE "id" = :id""" $ lp
+                    @4 reply > req 204 "" ""
+
+M "guard" "auth_user"
+M "guard" "require_role:tenant_admin"
+: h_verify_domain:int req:handle did:str
+    L db @2 connect "postgresql" env "DATABASE_URL"
+    .
+        ? = $ db 0
+            R @1 deny_err > req
+            0
+        L lp N KeyParam 1
+        . S $ lp id 0 $ did
+        L own @4 query $ db """SELECT "id", "hostname", "verificationToken" AS token, "clientId" FROM "CustomDomain" WHERE "id" = :id LIMIT 1""" "DomainVerifyRow" $ lp
+        .
+            ? = $ own 0
+                R @1 deny_err > req
+                0
+            .
+                ? = sl $ own 0
+                    R @5 problem > req 404 "Not Found" "domain_not_found" "Custom domain not found."
+                    0
+                L cid sc "" G $ own clientId 0
+                .
+                    ? = @3 can_manage_client $ db $ req $ cid 0
+                        R @5 problem > req 403 "Forbidden" "forbidden" "You do not have permission to verify this domain."
+                        0
+                    L host sc "" G $ own hostname 0
+                    L tok sc "" G $ own token 0
+                    L raw_doh env "DNS_VERIFY_DOH_URL"
+                    L doh_base ? = sl $ raw_doh 0 "https://dns.google/resolve" $ raw_doh
+                    L doh_url sc $ doh_base sc "?type=TXT&name=_spearmint-verify." $ host
+                    L dns_body @4 fetch "GET" $ doh_url "Accept: application/dns-json" ""
+                    .
+                        ? = $ dns_body 0
+                            R @5 problem > req 422 "Unprocessable Entity" "dns_verification_failed" "Unable to query DNS TXT record for domain verification."
+                            0
+                        .
+                            ? lt sf $ dns_body $ tok 0
+                                R @5 problem > req 422 "Unprocessable Entity" "dns_token_not_found" "Expected TXT verification token not found in DNS response."
+                                0
+                            L rows @4 query $ db """
+                        UPDATE "CustomDomain" dom
+                        SET "status" = 'active'::"DomainStatus", "verifiedBy" = 'dns', "verifiedAt" = CURRENT_TIMESTAMP, "updatedAt" = CURRENT_TIMESTAMP
+                        WHERE dom."id" = :id
+                        RETURNING json_build_object(
+                          'id', dom."id",
+                          'clientId', dom."clientId",
+                          'defaultBusinessUnitId', dom."defaultBusinessUnitId",
+                          'hostname', dom."hostname",
+                          'surface', dom."surface"::text,
+                          'status', dom."status"::text,
+                          'verificationToken', dom."verificationToken",
+                          'verifiedBy', dom."verifiedBy",
+                          'overrideReason', dom."overrideReason",
+                          'verifiedAt', to_char(dom."verifiedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                          'dnsInstructions', json_build_object(
+                            'txtHost', '_spearmint-verify.' || dom."hostname",
+                            'txtValue', dom."verificationToken",
+                            'cnameTarget', COALESCE((SELECT "cnameTarget" FROM "PlatformConfig" WHERE "id" = 'default'), 'tickets.barefootcoders.com')
+                          ),
+                          'createdAt', to_char(dom."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                          'updatedAt', to_char(dom."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                        )::text AS payload
+                    """ "JsonOutRow" $ lp
+                    ? = $ rows 0
+                        @1 deny_err > req
+                        @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
+M "guard" "auth_user"
+M "guard" "require_role:admin"
+: h_override_verify_domain:int req:handle did:str
+    L raw @1 body $ req
+    ? = $ raw 0
+        @5 problem > req 400 "Bad Request" "invalid_body" "Reason is required for admin override."
+        L bstr @1 to_str $ raw
+        L db @2 connect "postgresql" env "DATABASE_URL"
+        ? = $ db 0
+            @1 deny_err > req
+            L p N KeyBodyParam 1
+            . S $ p id 0 $ did
+            . S $ p payload 0 $ bstr
+            L rows @4 query $ db """
+                WITH j AS (SELECT :payload::jsonb AS d)
+                UPDATE "CustomDomain" dom
+                SET
+                  "status" = 'active'::"DomainStatus",
+                  "verifiedBy" = 'admin_override',
+                  "overrideReason" = trim(j.d->>'reason'),
+                  "verifiedAt" = CURRENT_TIMESTAMP,
+                  "updatedAt" = CURRENT_TIMESTAMP
+                FROM j
+                WHERE dom."id" = :id AND length(trim(COALESCE(j.d->>'reason', ''))) >= 3
+                RETURNING json_build_object(
+                  'id', dom."id",
+                  'clientId', dom."clientId",
+                  'defaultBusinessUnitId', dom."defaultBusinessUnitId",
+                  'hostname', dom."hostname",
+                  'surface', dom."surface"::text,
+                  'status', dom."status"::text,
+                  'verificationToken', dom."verificationToken",
+                  'verifiedBy', dom."verifiedBy",
+                  'overrideReason', dom."overrideReason",
+                  'verifiedAt', to_char(dom."verifiedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                  'dnsInstructions', json_build_object(
+                    'txtHost', '_spearmint-verify.' || dom."hostname",
+                    'txtValue', dom."verificationToken",
+                    'cnameTarget', COALESCE((SELECT "cnameTarget" FROM "PlatformConfig" WHERE "id" = 'default'), 'tickets.barefootcoders.com')
+                  ),
+                  'createdAt', to_char(dom."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                  'updatedAt', to_char(dom."updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                )::text AS payload
+            """ "JsonOutRow" $ p
+            ? = $ rows 0
+                @1 deny_err > req
+                ? = sl $ rows 0
+                    @5 problem > req 404 "Not Found" "domain_or_reason_invalid" "Custom domain not found or reason shorter than 3 characters."
+                    @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
+
 : main:int
     .
         @1 set_guard_deny deny_err
         .
-            rt env "TENANCY_PORT" 16
+            rt env "TENANCY_PORT" 27
                 "GET" "/livez" h_livez
                 "GET" "/readyz" h_readyz
                 "GET" "/healthz" h_shallow
                 "GET" "/healthz/shallow" h_shallow
                 "GET" "/healthz/deep" h_deep
+                "GET" "/api/v2/tenancy/resolve" h_resolve
                 "GET" "/api/v2/tenancy/clients" h_list_clients
                 "POST" "/api/v2/tenancy/clients" h_create_client
                 "GET" "/api/v2/tenancy/clients/:cid" h_get_client
@@ -607,5 +1226,15 @@ M "guard" "require_role:admin"
                 "DELETE" "/api/v2/tenancy/business-units/:buid" h_delete_bu
                 "POST" "/api/v2/tenancy/business-units/:buid/members" h_add_member
                 "DELETE" "/api/v2/tenancy/business-units/:buid/members/:uid" h_remove_member
+                "GET" "/api/v2/tenancy/clients/:cid/brand" h_get_client_brand
+                "PUT" "/api/v2/tenancy/clients/:cid/brand" h_upsert_client_brand
+                "DELETE" "/api/v2/tenancy/clients/:cid/brand" h_delete_client_brand
+                "GET" "/api/v2/tenancy/domains" h_list_all_domains
+                "GET" "/api/v2/tenancy/clients/:cid/domains" h_list_client_domains
+                "POST" "/api/v2/tenancy/clients/:cid/domains" h_create_client_domain
+                "PATCH" "/api/v2/tenancy/domains/:did" h_update_domain
+                "DELETE" "/api/v2/tenancy/domains/:did" h_delete_domain
+                "POST" "/api/v2/tenancy/domains/:did/verify" h_verify_domain
+                "POST" "/api/v2/tenancy/domains/:did/override-verify" h_override_verify_domain
                 h_fallback
             0

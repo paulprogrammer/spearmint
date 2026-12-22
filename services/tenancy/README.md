@@ -56,5 +56,5 @@ For minimal distroless container images (~7 shared libraries: OpenSSL + libc), b
 
 ```bash
 podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
-podman build --platform linux/amd64 -f services/tenancy/Dockerfile -t localhost/spearmint-tenancy:0.1.6 .
+podman build --platform linux/amd64 -f services/tenancy/Dockerfile -t localhost/spearmint-tenancy:0.1.7 .
 ```
