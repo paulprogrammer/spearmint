@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Tenancy HTTP microservice (/api/v2/tenancy) managing clients, business units, BU memberships, white-label host CNAME resolution, per-client branding, custom domain DNS verification and admin override, and health probes.
+//
 // Spearmint Tenancy Domain Service (/api/v2/tenancy)
 // Contract: packages/contracts/v2/domains/tenancy.yaml
 //
@@ -61,6 +63,7 @@ I spearmint_common h_deep
 
 // --- Shared Typed Projection Queries ---
 
+// Prompt: Fetch a ClientDetail DTO (including nested businessUnits with member/ticket counts) for cid from db, returning the result set or 0 on query error.
 : query_client:ClientDetail db:handle cid:str
     L p N KeyParam 1
     . S $ p id 0 $ cid
@@ -83,6 +86,7 @@ I spearmint_common h_deep
         WHERE c."id" = :id
     """ "ClientDetail" $ p
 
+// Prompt: Fetch a BuDetail DTO (including oidcGroup, counts, and members list) for buid from db, returning the result set or 0 on query error.
 : query_bu:BuDetail db:handle buid:str
     L p N KeyParam 1
     . S $ p id 0 $ buid
@@ -110,6 +114,7 @@ I spearmint_common h_deep
 
 // --- Clients Handlers ---
 
+// Prompt: Handle GET /api/v2/tenancy/clients for req by returning all clients with nested business units and pageInfo as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_clients:int req:handle
@@ -142,6 +147,7 @@ M "guard" "require_role:staff"
             L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
             @4 reply > req 200 "Content-Type: application/json" $ body
 
+// Prompt: Handle GET /api/v2/tenancy/clients/:cid for req and cid by returning the ClientDetail as 200 JSON, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_get_client:int req:handle cid:str
@@ -155,6 +161,7 @@ M "guard" "require_role:staff"
                 @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
                 @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle POST /api/v2/tenancy/clients for req by transactionally creating a Client and its initial BusinessUnit (auto-slugging if omitted) and returning 201 JSON, or 400 on missing body/required fields and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_client:int req:handle
@@ -207,6 +214,7 @@ M "guard" "require_role:admin"
                                 @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
                                 @1 deny_err > req
 
+// Prompt: Handle PATCH /api/v2/tenancy/clients/:cid for req and cid by applying partial client updates and returning 200 JSON, or 400 on missing body, 404 if not found, and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_update_client:int req:handle cid:str
@@ -242,6 +250,7 @@ M "guard" "require_role:admin"
                         @1 deny_err > req
                         @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle DELETE /api/v2/tenancy/clients/:cid for req and cid by deleting the client and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_client:int req:handle cid:str
@@ -259,6 +268,7 @@ M "guard" "require_role:admin"
 
 // --- Business Units Handlers ---
 
+// Prompt: Handle GET /api/v2/tenancy/clients/:cid/business-units for req and cid by verifying client existence and returning its BuSummary list as 200 JSON, or 404 if client not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_client_bus:int req:handle cid:str
@@ -288,6 +298,7 @@ M "guard" "require_role:staff"
                     @1 deny_err > req
                     @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/tenancy/clients/:cid/business-units for req and cid by inserting a BusinessUnit under the client (auto-slugging if omitted) and returning 201 JSON, or 400/404/deny_err on missing body, missing client/name, or DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_bu:int req:handle cid:str
@@ -323,6 +334,7 @@ M "guard" "require_role:admin"
                         @1 deny_err > req
                         @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle PATCH /api/v2/tenancy/business-units/:buid for req and buid by transactionally updating name/slug/active while preventing deactivation of a client's last active BU, returning 200 JSON or 400/404/409/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_update_bu:int req:handle buid:str
@@ -377,6 +389,7 @@ M "guard" "require_role:admin"
                                         @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
                                         @1 deny_err > req
 
+// Prompt: Handle DELETE /api/v2/tenancy/business-units/:buid for req and buid by deleting the BU transactionally unless it is the client's last active BU, returning 204 or 404/409/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_bu:int req:handle buid:str
@@ -413,6 +426,7 @@ M "guard" "require_role:admin"
 
 // --- Business Unit Memberships Handlers ---
 
+// Prompt: Handle POST /api/v2/tenancy/business-units/:buid/members for req and buid by resolving or pre-provisioning a user by userId/email, upserting a manual UserBusinessUnit membership transactionally, and returning 201 JSON, or 400/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_add_member:int req:handle buid:str
@@ -473,6 +487,7 @@ M "guard" "require_role:admin"
                             @4 reply > req 201 "Content-Type: application/json" jpo $ res 0
                             @1 deny_err > req
 
+// Prompt: Handle DELETE /api/v2/tenancy/business-units/:buid/members/:uid for req, buid, and uid by deleting the membership and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_remove_member:int req:handle buid:str uid:str
@@ -489,11 +504,13 @@ M "guard" "require_role:admin"
                 @5 problem > req 404 "Not Found" "membership_not_found" "Business Unit membership not found."
                 @4 reply > req 204 "" ""
 
+// Prompt: Reply to unmatched tenancy routes on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in tenancy domain."
 
 // --- White-Label Helpers: Tenant-Admin Client Scope Check ---
 
+// Prompt: Check whether the caller on req is a platform admin or belongs to an active BusinessUnit under client cid in db, returning 1 if authorized and 0 otherwise or on query error.
 : can_manage_client:int db:handle req:handle cid:str
     ? = @2 ctx_int $ req "is_admin" 1
         1
@@ -515,6 +532,7 @@ M "guard" "require_role:admin"
 
 // --- Public White-Label CNAME Resolution (/api/v2/tenancy/resolve) ---
 
+// Prompt: Handle GET /api/v2/tenancy/resolve for req by resolving X-Forwarded-Host/Host against active CustomDomain rows, merging ClientBrand and PlatformConfig defaults with IaC auth settings, and returning 200 JSON, or deny_err on DB error.
 : h_resolve:int req:handle
     L xfh hdr $ req "x-forwarded-host"
     L raw_h ? gt sl $ xfh 0 $ xfh hdr $ req "host"
@@ -604,6 +622,7 @@ M "guard" "require_role:admin"
 
 // --- 1:1 Client Brand (/api/v2/tenancy/clients/:cid/brand) ---
 
+// Prompt: Handle GET /api/v2/tenancy/clients/:cid/brand for req and cid by verifying client management permission and returning the merged ClientBrand/PlatformConfig JSON as 200, or 403/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_get_client_brand:int req:handle cid:str
@@ -647,6 +666,7 @@ M "guard" "require_role:tenant_admin"
                     @5 problem > req 404 "Not Found" "client_not_found" "Client not found."
                     @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle PUT /api/v2/tenancy/clients/:cid/brand for req and cid by verifying client permission, validating skin.siteName and skin.title, upserting ClientBrand, and returning 200 JSON, or 400/403/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_upsert_client_brand:int req:handle cid:str
@@ -737,6 +757,7 @@ M "guard" "require_role:tenant_admin"
                         @5 problem > req 400 "Bad Request" "invalid_brand" "Client not found or skin.siteName and skin.title are required."
                         @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle DELETE /api/v2/tenancy/clients/:cid/brand for req and cid by verifying client permission, deleting the ClientBrand override, and returning 204, or 403/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_delete_client_brand:int req:handle cid:str
@@ -756,6 +777,7 @@ M "guard" "require_role:tenant_admin"
 
 // --- Custom CNAME Domains (/api/v2/tenancy/domains & /clients/:cid/domains) ---
 
+// Prompt: Handle GET /api/v2/tenancy/domains for req by returning all CustomDomain records with DNS verification instructions ordered by createdAt descending as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_list_all_domains:int req:handle
@@ -794,6 +816,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle GET /api/v2/tenancy/clients/:cid/domains for req and cid by verifying client permission and returning that client's CustomDomain records as 200 JSON, or 403/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_list_client_domains:int req:handle cid:str
@@ -834,6 +857,7 @@ M "guard" "require_role:tenant_admin"
                 @1 deny_err > req
                 @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/tenancy/clients/:cid/domains for req and cid by verifying client permission and hostname syntax, inserting a pending CustomDomain with a generated verification token, and returning 201 JSON, or 400/403/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_create_client_domain:int req:handle cid:str
@@ -896,6 +920,7 @@ M "guard" "require_role:tenant_admin"
                         @5 problem > req 400 "Bad Request" "invalid_domain" "Valid hostname and existing clientId are required."
                         @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle PATCH /api/v2/tenancy/domains/:did for req and did by verifying domain ownership, updating defaultBusinessUnitId/surface/status (only allowing active/disabled if already verified), and returning 200 JSON, or 400/403/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_update_domain:int req:handle did:str
@@ -956,6 +981,7 @@ M "guard" "require_role:tenant_admin"
                             @1 deny_err > req
                             @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle DELETE /api/v2/tenancy/domains/:did for req and did by verifying domain ownership, deleting the CustomDomain, and returning 204, or 403/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_delete_domain:int req:handle did:str
@@ -975,6 +1001,7 @@ M "guard" "require_role:tenant_admin"
                     L _ @3 exec $ db """DELETE FROM "CustomDomain" WHERE "id" = :id""" $ lp
                     @4 reply > req 204 "" ""
 
+// Prompt: Handle POST /api/v2/tenancy/domains/:did/verify for req and did by querying DNS-over-HTTPS for the TXT verification token, activating the domain on match, and returning 200 JSON, or 403/404/422/deny_err if unauthorized, missing, or DNS lookup fails.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_verify_domain:int req:handle did:str
@@ -1041,6 +1068,7 @@ M "guard" "require_role:tenant_admin"
                         @1 deny_err > req
                         @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/tenancy/domains/:did/override-verify for req and did by validating an override reason of at least 3 characters, activating the domain as admin_override, and returning 200 JSON, or 400/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_override_verify_domain:int req:handle did:str
@@ -1091,6 +1119,7 @@ M "guard" "require_role:admin"
                     @5 problem > req 404 "Not Found" "domain_or_reason_invalid" "Custom domain not found or reason shorter than 3 characters."
                     @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Register deny_err for route guards, start the tenancy HTTP router on TENANCY_PORT, and return 0.
 : main:int
     .
         @1 set_guard_deny deny_err

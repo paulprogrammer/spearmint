@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Identity HTTP microservice (/api/v2/identity) handling auth discovery, Google Cloud IAP login, OIDC PKCE callback with BU reconciliation, RS256 session cookies, user profiles, user directory, RBAC role management, and health probes.
+//
 // Spearmint Identity Domain Service (/api/v2/identity)
 // Contract: packages/contracts/v2/domains/identity.yaml
 //
@@ -60,7 +62,7 @@ I spearmint_common h_deep
 
 // --- Helpers & RFC 9457 Problem Details ---
 
-// Load RS256 session signing PEM from SESSION_SIGNING_KEY_FILE or SESSION_SIGNING_KEY_PEM.
+// Prompt: Return the session signing key as PEM text from SESSION_SIGNING_KEY_FILE or SESSION_SIGNING_KEY_PEM, or an empty string if the file cannot be read.
 : load_signing_pem:str
     L kf env "SESSION_SIGNING_KEY_FILE"
     ? gt sl $ kf 0
@@ -70,6 +72,7 @@ I spearmint_common h_deep
             @1 to_str $ raw
         env "SESSION_SIGNING_KEY_PEM"
 
+// Prompt: Sign claims_json into an RS256 session JWT using the configured signing PEM and SESSION_SIGNING_KID, returning an empty string if the key is missing or signing fails.
 : mint_session_jwt:str claims_json:str
     L pem @0 load_signing_pem
     ? = sl $ pem 0
@@ -85,6 +88,7 @@ I spearmint_common h_deep
 
 // --- Shared Typed Projection Queries ---
 
+// Prompt: Fetch the full UserProfile DTO (including active businessUnits and roles) for uid from db, returning the UserProfile result set or 0 on query error.
 : query_profile:UserProfile db:handle uid:str
     L p N KeyParam 1
     . S $ p id 0 $ uid
@@ -113,6 +117,7 @@ I spearmint_common h_deep
         WHERE u."id" = :id
     """ "UserProfile" $ p
 
+// Prompt: Fetch a UserSummary DTO for uid from db, returning the UserSummary result set or 0 on query error.
 : query_user_summary:UserSummary db:handle uid:str
     L p N KeyParam 1
     . S $ p id 0 $ uid
@@ -126,6 +131,7 @@ I spearmint_common h_deep
         WHERE u."id" = :id
     """ "UserSummary" $ p
 
+// Prompt: Fetch a RoleDto (including flattened permissions array) for rid from db, returning the RoleDto result set or 0 on query error.
 : query_role:RoleDto db:handle rid:str
     L p N KeyParam 1
     . S $ p id 0 $ rid
@@ -144,6 +150,7 @@ I spearmint_common h_deep
 
 // --- Auth Handlers ---
 
+// Prompt: Handle GET /api/v2/identity/auth/config for req by returning 200 JSON auth provider flags and URLs from environment variables with defaults when unset.
 : h_auth_config:int req:handle
     L local_on ? @2 str_eq env "LOCAL_LOGIN_ENABLED" "true" "true" "false"
     L iap_on ? @2 str_eq env "IAP_ENABLED" "true" "true" "false"
@@ -159,6 +166,7 @@ I spearmint_common h_deep
     L payload sc """{"localLoginEnabled":""" sc $ local_on sc ""","iap":{"enabled":""" sc $ iap_on sc ""","loginUrl":"""" sc $ iap_url sc """"},"oidc":""" sc $ oidc_part "}"
     @4 reply > req 200 "Content-Type: application/json" $ payload
 
+// Prompt: Handle GET /api/v2/identity/auth/iap/login for req by verifying the IAP JWT assertion, checking allowed email domains, upserting an internal admin user, minting a session cookie, and redirecting 302 to DASHBOARD_URL, or returning 401/403/deny_err when IAP is disabled, assertion is invalid, or domain is unauthorized.
 : h_iap_login:int req:handle
     ? @2 str_eq env "IAP_ENABLED" "true"
         L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
@@ -221,6 +229,7 @@ I spearmint_common h_deep
                                 @4 reply > req 302 $ hdrs ""
         @5 problem > req 403 "Forbidden" "iap_disabled" "Google Cloud IAP authentication is not enabled."
 
+// Prompt: Handle POST /api/v2/identity/auth/oidc/callback for req by exchanging code/state/codeVerifier for an OIDC id_token, reconciling OIDC BU memberships fail-closed in a transaction, minting a session cookie, and returning 200 AuthSession JSON, or 400/401/403/deny_err on invalid body, failed exchange, or no active BU assignment.
 : h_oidc_callback:int req:handle
     L raw @1 body $ req
     ? = $ raw 0
@@ -363,6 +372,7 @@ I spearmint_common h_deep
                                                                     @1 deny_err > req
                             @5 problem > req 401 "Unauthorized" "oidc_exchange_failed" "OIDC token endpoint rejected authorization code."
 
+// Prompt: Handle POST /api/v2/identity/auth/logout for req by clearing the HttpOnly session cookie with Max-Age=0 and replying 204.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_logout:int req:handle
@@ -370,6 +380,7 @@ M "guard" "require_role:portal"
 
 // --- Profile Handlers ---
 
+// Prompt: Handle GET /api/v2/identity/profile for req by querying the caller's UserProfile and returning 200 JSON, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_get_profile:int req:handle
@@ -384,6 +395,7 @@ M "guard" "require_role:portal"
                 @5 problem > req 404 "Not Found" "user_not_found" "User not found."
                 @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle PATCH /api/v2/identity/profile for req by applying partial profile and notification preference updates for the caller and returning 200 UserProfile JSON, or 400 on missing body and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_update_profile:int req:handle
@@ -420,6 +432,7 @@ M "guard" "require_role:portal"
 
 // --- Users Directory Handlers ---
 
+// Prompt: Handle GET /api/v2/identity/users for req by returning all users ordered by email with pageInfo as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_users:int req:handle
@@ -443,6 +456,7 @@ M "guard" "require_role:staff"
             L body sc """{"items":""" sc jpa $ rows sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
             @4 reply > req 200 "Content-Type: application/json" $ body
 
+// Prompt: Handle GET /api/v2/identity/users/:uid for req and uid by returning the UserSummary as 200 JSON, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_get_user:int req:handle uid:str
@@ -456,6 +470,7 @@ M "guard" "require_role:staff"
                 @5 problem > req 404 "Not Found" "user_not_found" "User not found."
                 @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle PATCH /api/v2/identity/users/:uid for req and uid by transactionally updating name, isAdmin, and roleIds and returning 200 UserSummary JSON, or 400 on missing body, 404 if user not found, and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_update_user:int req:handle uid:str
@@ -509,6 +524,7 @@ M "guard" "require_role:admin"
 
 // --- RBAC Roles Handlers ---
 
+// Prompt: Handle GET /api/v2/identity/roles for req by returning all RBAC roles ordered by name as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_roles:int req:handle
@@ -534,6 +550,7 @@ M "guard" "require_role:staff"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/identity/roles for req by validating name and permissions array, inserting the role, and returning 201 RoleDto JSON, or 400 on missing body/fields and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_role:int req:handle
@@ -565,6 +582,7 @@ M "guard" "require_role:admin"
                         @1 deny_err > req
                         @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle PATCH /api/v2/identity/roles/:rid for req and rid by applying partial role updates and returning 200 RoleDto JSON, or 400 on missing body, 404 if role not found, and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_update_role:int req:handle rid:str
@@ -598,6 +616,7 @@ M "guard" "require_role:admin"
                         @1 deny_err > req
                         @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle DELETE /api/v2/identity/roles/:rid for req and rid by deleting a non-default role transactionally and returning 204, or 404 if not found, 409 if the role is a default role, and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_role:int req:handle rid:str
@@ -630,9 +649,11 @@ M "guard" "require_role:admin"
                                 @4 reply > req 204 "" ""
                                 @1 deny_err > req
 
+// Prompt: Reply to unmatched identity routes on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in identity domain."
 
+// Prompt: Register deny_err for route guards, start the identity HTTP router on IDENTITY_PORT, and return 0.
 : main:int
     .
         @1 set_guard_deny deny_err

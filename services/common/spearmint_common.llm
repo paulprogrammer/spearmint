@@ -1,3 +1,5 @@
+// Prompt: Provide shared authentication, RBAC role guards, RFC 9457 ProblemDetails error formatting, string equality, and Postgres health/readiness probe handlers for all Spearmint /api/v2 microservices.
+//
 // Spearmint shared llmlang v2.0.3 module for /api/v2 domain services.
 //
 // Uses llmlang v2.0.3 idioms:
@@ -35,6 +37,7 @@ I err fail
 # CommonCallerRow uid:str uname:str is_admin:int is_ext:int
 X # ProblemDetails type:str title:str status:int detail:str code:str
 
+// Prompt: Compare two strings a and b for exact byte equality, returning 1 if identical and 0 if lengths or contents differ.
 X : str_eq:int a:str b:str
     . ? = sl $ a sl $ b
         0
@@ -43,6 +46,7 @@ X : str_eq:int a:str b:str
         1
         0
 
+// Prompt: Reply to req with an RFC 9457 application/problem+json payload built from status, title, code, and detail.
 X : problem:int req:handle status:int title:str code:str detail:str
     L pd N ProblemDetails 1
     . S $ pd type 0 sc "https://spearmint.barefootcoders.com/errors/" $ code
@@ -52,6 +56,7 @@ X : problem:int req:handle status:int title:str code:str detail:str
     . S $ pd code 0 $ code
     @4 reply > req $ status "Content-Type: application/problem+json" jpo $ pd 0
 
+// Prompt: Map the thread-local error code and message onto an RFC 9457 ProblemDetails response on req, defaulting empty messages to "Request denied." and unknown codes to 500.
 X : deny_err:int req:handle
     L c @0 code
     L raw_m @0 msg
@@ -66,7 +71,7 @@ X : deny_err:int req:handle
         504 @5 problem > req 504 "Gateway Timeout" "gateway_timeout" $ m
         @5 problem > req 500 "Internal Server Error" "internal_error" $ m
 
-// Extract `session=<jwt>` value from an HTTP Cookie header (exact cookie name match).
+// Prompt: Extract the value of the exact "session" cookie from cookie_hdr, returning an empty string if the header is empty or the cookie is absent.
 : extract_session_cookie:str cookie_hdr:str
     . ? = sl $ cookie_hdr 0
         R ""
@@ -83,6 +88,7 @@ X : deny_err:int req:handle
         $ rest
         ss $ rest 0 $ semi
 
+// Prompt: Authenticate req using IAP JWT, OIDC Bearer token, or session cookie in order and store the verified email in request context, failing with 401 if none succeed.
 X : auth_user:int req:handle
     L iap_hdr hdr $ req "x-goog-iap-jwt-assertion"
     . ? gt sl $ iap_hdr 0
@@ -102,6 +108,7 @@ X : auth_user:int req:handle
         0
     @2 fail 401 "Valid IAP, OIDC Bearer token, or session cookie required."
 
+// Prompt: Look up the authenticated email in Postgres, populate user_id/user_name/is_admin/is_ext on req, and enforce wanted role (portal, tenant_admin, staff, admin), failing with 401 if unauthenticated or 403 if unprovisioned or unauthorized.
 X : require_role:int req:handle wanted:str
     L email @2 ctx_str $ req "email"
     . ? = $ email 0
@@ -142,12 +149,15 @@ X : require_role:int req:handle wanted:str
         "admin" ? = $ is_ext 1 @2 fail 403 "Internal staff access required." ? = $ is_admin 1 1 @2 fail 403 "Admin privileges required."
         ? = $ is_ext 1 @2 fail 403 "Internal staff access required." 1
 
+// Prompt: Reply to req with HTTP 200 and a JSON liveness payload.
 X : h_livez:int req:handle
     @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"liveness"}"""
 
+// Prompt: Reply to req with HTTP 200 and a JSON shallow health payload.
 X : h_shallow:int req:handle
     @4 reply > req 200 "Content-Type: application/json" """{"status":"ok","healthy":true,"check":"shallow"}"""
 
+// Prompt: Connect to Postgres and run a SELECT 1 ping for check_name, replying 200 on success or 503 with error details if connection or query fails.
 : probe_db:int req:handle check_name:str
     L db @2 connect "postgresql" env "DATABASE_URL"
     . ? = $ db 0
@@ -161,8 +171,10 @@ X : h_shallow:int req:handle
         0
     @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"}}}"""
 
+// Prompt: Run the database readiness probe for req and reply 200 when Postgres is reachable or 503 on failure.
 X : h_readyz:int req:handle
     @2 probe_db > req "readiness"
 
+// Prompt: Run the deep database health probe for req and reply 200 when Postgres is reachable or 503 on failure.
 X : h_deep:int req:handle
     @2 probe_db > req "deep"

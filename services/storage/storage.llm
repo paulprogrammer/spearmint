@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Storage HTTP microservice (/api/v2/storage) handling tenant-scoped and BU-scoped ticket file attachment listing, streaming multipart upload, download/signed-URL redirect, staff deletion, and Postgres/object-store health probes.
+//
 // Spearmint Storage Domain Service (/api/v2/storage)
 // Contract: packages/contracts/v2/domains/storage.yaml
 //
@@ -63,6 +65,7 @@ I spearmint_common h_shallow
 
 // --- Ticket Access Check (cross-tenant -> -1/404, same-tenant different-BU -> 0/403, allowed -> 1) ---
 
+// Prompt: Evaluate whether caller (uid, email, is_ext, is_admin) may access ticket tid in db, returning 1 if allowed, 0 for same-tenant different-BU (403), -1 for missing or cross-tenant (404), and -2 on query error.
 : check_ticket_access:int db:handle tid:str uid:str email:str is_ext:int is_admin:int
     L p N AccessParam 1
     . S $ p tid 0 $ tid
@@ -109,6 +112,7 @@ I spearmint_common h_shallow
 
 // --- Tripartite Health & Readiness Probes (public) ---
 
+// Prompt: Probe both Postgres connectivity/query and STORAGE_URL accessibility for check_name, replying 200 if both succeed or 503 with the failing dependency details.
 : probe_deps:int req:handle check_name:str
     L db @2 connect "postgresql" env "DATABASE_URL"
     ? = $ db 0
@@ -123,14 +127,17 @@ I spearmint_common h_shallow
                 @4 reply > req 503 "Content-Type: application/json" sc """{"status":"error","healthy":false,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"},"storage":{"status":"error","error":"open failed"}}}"""
                 @4 reply > req 200 "Content-Type: application/json" sc """{"status":"ok","healthy":true,"check":"""" sc $ check_name """","checks":{"database":{"status":"ok"},"storage":{"status":"ok"}}}"""
 
+// Prompt: Handle GET /readyz for req by probing Postgres and object storage readiness.
 : h_readyz:int req:handle
     @2 probe_deps > req "readiness"
 
+// Prompt: Handle GET /healthz/deep for req by probing Postgres and object storage deep health.
 : h_deep:int req:handle
     @2 probe_deps > req "deep"
 
 // --- Ticket Attachment Handlers ---
 
+// Prompt: Handle GET /api/v2/storage/tickets/:tid/files for req and tid by verifying ticket access and returning 200 JSON list of attachments, or 404/403 on access denial and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_list_files:int req:handle tid:str
@@ -163,6 +170,7 @@ M "guard" "require_role:portal"
                         @1 deny_err > req
                         @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/storage/tickets/:tid/files for req and tid by checking ticket access, parsing multipart field "file", inserting metadata in a transaction, uploading to object storage, and returning 201 JSON, rolling back/cleaning up on failure or returning 400/403/404.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_upload_file:int req:handle tid:str
@@ -232,6 +240,7 @@ M "guard" "require_role:portal"
                                                 . @2 delete $ st $ obj_key
                                                     @1 deny_err > req
 
+// Prompt: Handle GET /api/v2/storage/files/:fid/download for req and fid by verifying attachment access and streaming 200 binary bytes or 302 signed URL redirect when STORAGE_REDIRECT_SIGNED_URL=1, returning 404/403 on denial or deny_err on storage/DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_download_file:int req:handle fid:str
@@ -310,6 +319,7 @@ M "guard" "require_role:portal"
                                     L hdrs sc "Content-Type: " sc $ mime sc "\nContent-Disposition: attachment; filename=\"" sc $ fname "\""
                                     @4 reply_bytes > req 200 $ hdrs $ data
 
+// Prompt: Handle DELETE /api/v2/storage/files/:fid for req and fid by deleting the DB record and object-store blob transactionally (treating missing blob 404 as idempotent) and returning 204, or 404 if the DB row does not exist and deny_err on error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_delete_file:int req:handle fid:str
@@ -341,9 +351,11 @@ M "guard" "require_role:staff"
                                 @4 reply > req 204 "" ""
                                 @1 deny_err > req
 
+// Prompt: Reply to unmatched storage routes on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in storage domain."
 
+// Prompt: Register deny_err for route guards, start the storage HTTP router on STORAGE_PORT, and return 0.
 : main:int
     .
         @1 set_guard_deny deny_err

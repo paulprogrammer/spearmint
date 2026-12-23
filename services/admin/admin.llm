@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Platform Admin control-plane HTTP microservice (/api/v2/admin) providing admin-only CRUD for global platform branding/telemetry settings and the approved connector catalog, plus health probes.
+//
 // Spearmint Platform Admin Control Plane Service (/api/v2/admin)
 // Contract: packages/contracts/v2/domains/admin.yaml
 //
@@ -36,7 +38,7 @@ I spearmint_common h_deep
 # PlatformRow id:str defaultBrand:json telemetry:json cnameTarget:str updatedAt:str
 # ConnectorDto id:str channel:str provider:str displayName:str description:str configSchema:json enabled:bool createdAt:str updatedAt:str
 
-// Build read-only InfrastructureDiscovery JSON from IaC environment variables
+// Prompt: Build a read-only InfrastructureDiscovery JSON object from IaC environment variables, falling back to default IAP URL, null OIDC auth URL, and default SSO label when unset.
 : build_infra_json:str
     L iap_on ? @2 str_eq env "IAP_ENABLED" "true" "true" "false"
     L raw_iap_url env "IAP_LOGIN_URL"
@@ -51,6 +53,7 @@ I spearmint_common h_deep
         "null"
     sc """{"localLoginEnabled":false,"iapEnabled":""" sc $ iap_on sc ""","iapLoginUrl":"""" sc $ iap_url sc """","oidcIssuer":"""" sc $ oidc_iss sc """","oidcClientId":"""" sc $ oidc_cid sc """","oidcAuthorizationUrl":""" sc $ auth_part sc ""","oidcButtonLabel":"""" sc $ oidc_lbl """"}"""
 
+// Prompt: Serialize the first PlatformRow combined with read-only infrastructure discovery metadata into a PlatformConfig JSON string.
 : format_platform_json:str rows:PlatformRow
     L id sc "" G $ rows id 0
     L brand sc "" G $ rows defaultBrand 0
@@ -62,6 +65,7 @@ I spearmint_common h_deep
 
 // --- Global Platform Configuration (/api/v2/admin/platform) ---
 
+// Prompt: Handle GET /api/v2/admin/platform for req by ensuring the default PlatformConfig row exists and returning 200 JSON, or an RFC 9457 error via deny_err on DB failure.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_get_platform:int req:handle
@@ -105,6 +109,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" @1 format_platform_json $ rows
 
+// Prompt: Handle PATCH /api/v2/admin/platform for req by applying partial JSON updates to the default PlatformConfig row and returning 200 JSON, or 400 on missing body and deny_err on DB failure.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_update_platform:int req:handle
@@ -173,6 +178,7 @@ M "guard" "require_role:admin"
 
 // --- Approved Connector Catalog (/api/v2/admin/connectors) ---
 
+// Prompt: Handle GET /api/v2/admin/connectors for req by returning all ApprovedConnector rows ordered by channel and provider as 200 JSON, or deny_err on DB failure.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_list_connectors:int req:handle
@@ -197,6 +203,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/admin/connectors for req by validating and inserting an ApprovedConnector row and returning 201 JSON, or 400 on missing body or invalid channel/provider/displayName and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_connector:int req:handle
@@ -240,6 +247,7 @@ M "guard" "require_role:admin"
                     @5 problem > req 400 "Bad Request" "invalid_connector" "Valid channel, provider, and displayName are required."
                     @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle PATCH /api/v2/admin/connectors/:cid for req and cid by applying partial JSON updates and returning 200 JSON, or 400 on missing body, 404 if not found, and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_update_connector:int req:handle cid:str
@@ -278,6 +286,7 @@ M "guard" "require_role:admin"
                     @5 problem > req 404 "Not Found" "connector_not_found" "Approved connector not found."
                     @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle DELETE /api/v2/admin/connectors/:cid for req and cid by deleting the row and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_connector:int req:handle cid:str
@@ -293,11 +302,13 @@ M "guard" "require_role:admin"
                 @5 problem > req 404 "Not Found" "connector_not_found" "Approved connector not found."
                 @4 reply > req 204 "" ""
 
+// Prompt: Reply to unmatched requests on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No route matched this request."
 
 // --- Entrypoint ---
 
+// Prompt: Initialize the Postgres driver, register deny_err for route guards, start the admin HTTP router on ADMIN_PORT, and return 0.
 : main:int
     L _ @0 enabled
     .

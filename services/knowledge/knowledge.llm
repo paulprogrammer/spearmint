@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Knowledge HTTP microservice (/api/v2/knowledge) serving fail-closed CNAME-segregated public Knowledge Base articles, staff article CRUD with estate/tenant scoping, per-user staff notebooks, and health probes.
+//
 // Spearmint Knowledge Domain Service (/api/v2/knowledge)
 // Contract: packages/contracts/v2/domains/knowledge.yaml
 //
@@ -51,6 +53,7 @@ I spearmint_common h_deep
 
 // --- Shared Typed Projection & CNAME Tenant Resolution ---
 
+// Prompt: Resolve the active tenant clientId for req from X-Forwarded-Host or Host against active CustomDomain rows for kb/both surfaces, returning an empty string on no match or query error.
 : resolve_host_client_id:str db:handle req:handle
     L xfh hdr $ req "x-forwarded-host"
     L raw_h ? gt sl $ xfh 0 $ xfh hdr $ req "host"
@@ -77,6 +80,7 @@ I spearmint_common h_deep
         0
     sc "" G $ rows id 0
 
+// Prompt: Fetch a single Knowledge Base article DTO by aid from db, returning the ArticleDto result set or 0 on query error.
 : query_article:ArticleDto db:handle aid:str
     L p N KeyParam 1
     . S $ p id 0 $ aid
@@ -95,6 +99,7 @@ I spearmint_common h_deep
 
 // --- Public Knowledge Base Handlers (unauthenticated, fail-closed CNAME tenant-segregated) ---
 
+// Prompt: Handle GET /api/v2/knowledge/public/articles for req by resolving the host tenant and returning published articles with viewContext as 200 JSON, or 404 if no active tenant matches the host and deny_err on DB error.
 : h_list_public_articles:int req:handle
     L db @2 connect "postgresql" env "DATABASE_URL"
     . ? = $ db 0
@@ -139,6 +144,7 @@ I spearmint_common h_deep
     L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
     @4 reply > req 200 $ rh $ body
 
+// Prompt: Handle GET /api/v2/knowledge/public/articles/:slug for req and slug by resolving the host tenant and returning the published article as 200 JSON, or 404 if tenant or article is not found and deny_err on DB error.
 : h_get_public_article:int req:handle slug:str
     L db @2 connect "postgresql" env "DATABASE_URL"
     . ? = $ db 0
@@ -174,6 +180,7 @@ I spearmint_common h_deep
 
 // --- Staff Article Authoring Handlers (cross-tenant by default, optional X-Spearmint-Client-Id scoping) ---
 
+// Prompt: Handle GET /api/v2/knowledge/articles for req by optionally scoping to X-Spearmint-Client-Id/X-Tenant-Id and returning articles with viewContext as 200 JSON, or 404 if the requested tenant context does not exist and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_staff_articles:int req:handle
@@ -233,6 +240,7 @@ M "guard" "require_role:staff"
     L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
     @4 reply > req 200 $ rh $ body
 
+// Prompt: Handle POST /api/v2/knowledge/articles for req by validating clientId, title, and body, auto-generating slug if omitted, inserting the article, and returning 201 JSON, or 400/404 on invalid input or missing tenant and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_create_article:int req:handle
@@ -304,6 +312,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle PATCH /api/v2/knowledge/articles/:aid for req and aid by validating partial fields, updating the article, and returning 200 JSON, or 400 on invalid body/fields, 404 if not found, and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_update_article:int req:handle aid:str
@@ -359,6 +368,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle DELETE /api/v2/knowledge/articles/:aid for req and aid by deleting the article and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_article:int req:handle aid:str
@@ -379,6 +389,7 @@ M "guard" "require_role:admin"
 
 // --- Staff Notebooks Handlers (strictly scoped to caller's userId) ---
 
+// Prompt: Handle GET /api/v2/knowledge/notebooks for req by returning the caller's personal notes ordered by updatedAt descending as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_notebooks:int req:handle
@@ -404,6 +415,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/knowledge/notebooks for req by validating title and note, inserting a note owned by the caller, and returning 201 JSON, or 400 on missing fields/body and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_create_notebook:int req:handle
@@ -444,9 +456,11 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Reply to unmatched knowledge routes on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in knowledge domain."
 
+// Prompt: Register deny_err for route guards, start the knowledge HTTP router on KNOWLEDGE_PORT, and return 0.
 : main:int
     .
         @1 set_guard_deny deny_err

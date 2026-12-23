@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Integrations HTTP microservice (/api/v2/integrations) managing inbound email sources, outbound webhooks, per-user notifications, platform/tenant message channel routes, transactional outbox leasing/ack/nack/retry, and health probes.
+//
 // Spearmint Integrations Domain Service (/api/v2/integrations)
 // Contract: packages/contracts/v2/domains/integrations.yaml
 //
@@ -53,6 +55,7 @@ I spearmint_common h_deep
 
 // --- Helpers & RFC 9457 Problem Details ---
 
+// Prompt: Authenticate an outbox worker request on req by comparing the Authorization Bearer token against OUTBOX_WORKER_TOKEN, returning 1 on match or failing with 401 if unset, missing, or invalid.
 : auth_worker:int req:handle
     L wtok env "OUTBOX_WORKER_TOKEN"
     L auth_hdr hdr $ req "authorization"
@@ -65,6 +68,7 @@ I spearmint_common h_deep
             @2 fail 401 "Worker bearer token required."
         @2 fail 401 "OUTBOX_WORKER_TOKEN not configured."
 
+// Prompt: Check whether the caller on req is a platform admin or has an active BusinessUnit membership in client cid in db, returning 1 if authorized and 0 otherwise or on query error.
 : can_manage_client:int db:handle req:handle cid:str
     ? = @2 ctx_int $ req "is_admin" 1
         1
@@ -88,6 +92,7 @@ I spearmint_common h_deep
 
 // --- Email Ingestion Sources (admin) ---
 
+// Prompt: Handle GET /api/v2/integrations/email-sources for req by returning all EmailQueue sources ordered by createdAt descending as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_list_email_sources:int req:handle
@@ -113,6 +118,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/integrations/email-sources for req by validating name and allowed provider, inserting into EmailQueue, and returning 201 JSON, or 400 on missing body/invalid fields and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_email_source:int req:handle
@@ -150,6 +156,7 @@ M "guard" "require_role:admin"
                     @5 problem > req 400 "Bad Request" "invalid_email_source" "Valid name and provider (imap, gmail_api, ms_graph, inbound_webhook) are required."
                     @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle POST /api/v2/integrations/email-sources/:sid/poll for req and sid by stamping lastPolledAt on the EmailQueue row and returning 202 PollAckDto JSON, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_poll_email_source:int req:handle sid:str
@@ -175,6 +182,7 @@ M "guard" "require_role:admin"
 
 // --- Outbound Webhooks (admin) ---
 
+// Prompt: Handle GET /api/v2/integrations/webhooks for req by returning all outbound webhooks ordered by createdAt descending as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_list_webhooks:int req:handle
@@ -195,6 +203,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc """{"items":""" sc jpa $ rows "}"
 
+// Prompt: Handle POST /api/v2/integrations/webhooks for req by validating name, http(s) url, and event type, inserting the webhook, and returning 201 JSON, or 400 on missing body/invalid fields and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_webhook:int req:handle
@@ -232,6 +241,7 @@ M "guard" "require_role:admin"
                     @5 problem > req 400 "Bad Request" "invalid_webhook" "Valid name, http(s) url, and event are required."
                     @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle DELETE /api/v2/integrations/webhooks/:wid for req and wid by deleting the webhook and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_webhook:int req:handle wid:str
@@ -249,6 +259,7 @@ M "guard" "require_role:admin"
 
 // --- Caller In-App Notifications (portal, strictly scoped to caller's userId) ---
 
+// Prompt: Handle GET /api/v2/integrations/notifications for req by returning the caller's notifications and unreadCount as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_list_notifications:int req:handle
@@ -275,6 +286,7 @@ M "guard" "require_role:portal"
                 L body sc """{"items":""" sc jpa $ rows sc ""","unreadCount":""" sc str $ unread "}"
                 @4 reply > req 200 "Content-Type: application/json" $ body
 
+// Prompt: Handle POST /api/v2/integrations/notifications/:nid/read for req and nid by marking the caller's notification read and returning 204, or 404 if not found for this user and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_mark_notification_read:int req:handle nid:str
@@ -296,11 +308,13 @@ M "guard" "require_role:portal"
                 @5 problem > req 404 "Not Found" "notification_not_found" "Notification not found."
                 @4 reply > req 204 "" ""
 
+// Prompt: Reply to unmatched integrations routes on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in integrations domain."
 
 // --- Outbound Messaging Channel Routes (/api/v2/integrations/message-routes) ---
 
+// Prompt: Handle GET /api/v2/integrations/message-routes for req by returning all MessageChannelRoute rows ordered by channel and priority as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_list_all_routes:int req:handle
@@ -330,6 +344,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/integrations/message-routes for req by verifying the channel/provider is enabled in ApprovedConnector, inserting a platform-level route, and returning 201 JSON, or 400 on missing body/unapproved connector and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_create_platform_route:int req:handle
@@ -384,6 +399,7 @@ M "guard" "require_role:admin"
                     @5 problem > req 400 "Bad Request" "connector_not_approved" "Channel/provider pair is not enabled in the platform ApprovedConnector catalog."
                     @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle GET /api/v2/integrations/clients/:cid/message-routes for req and cid by verifying client management permission and returning that client's routes as 200 JSON, or 403 if unauthorized and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_list_client_routes:int req:handle cid:str
@@ -415,6 +431,7 @@ M "guard" "require_role:tenant_admin"
                 @1 deny_err > req
                 @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/integrations/clients/:cid/message-routes for req and cid by verifying client permission and ApprovedConnector eligibility, inserting a client route, and returning 201 JSON, or 400/403/deny_err on invalid body, forbidden client, or unapproved connector.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_create_client_route:int req:handle cid:str
@@ -473,6 +490,7 @@ M "guard" "require_role:tenant_admin"
                         @5 problem > req 400 "Bad Request" "connector_not_approved" "Client not found or channel/provider is not enabled in ApprovedConnector."
                         @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle PATCH /api/v2/integrations/message-routes/:rid for req and rid by verifying route ownership (admin for platform routes, client manager for tenant routes), updating config/priority/active, and returning 200 JSON, or 400/403/404/deny_err on error.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_update_route:int req:handle rid:str
@@ -525,6 +543,7 @@ M "guard" "require_role:tenant_admin"
                             @1 deny_err > req
                             @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle DELETE /api/v2/integrations/message-routes/:rid for req and rid by verifying route ownership, deleting the route, and returning 204, or 403/404/deny_err if unauthorized, missing, or DB fails.
 M "guard" "auth_user"
 M "guard" "require_role:tenant_admin"
 : h_delete_route:int req:handle rid:str
@@ -549,6 +568,7 @@ M "guard" "require_role:tenant_admin"
 
 // --- Transactional OutboundMessage Outbox (/api/v2/integrations/outbox) ---
 
+// Prompt: Handle GET /api/v2/integrations/outbox for req by returning all OutboundMessage rows ordered by createdAt descending as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_list_outbox:int req:handle
@@ -584,6 +604,7 @@ M "guard" "require_role:admin"
             @1 deny_err > req
             @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/integrations/outbox/:mid/retry for req and mid by resetting the OutboundMessage status to pending and clearing locks, returning 200 JSON or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_retry_outbox:int req:handle mid:str
@@ -620,6 +641,7 @@ M "guard" "require_role:admin"
                 @5 problem > req 404 "Not Found" "message_not_found" "Outbound message not found."
                 @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/integrations/outbox/lease for req by claiming due or expired OutboundMessage rows matching channel/provider with SKIP LOCKED, returning 200 JSON batch with resolved routes, or 400 on missing body and deny_err on DB error.
 M "guard" "auth_worker"
 : h_lease_outbox:int req:handle
     L raw @1 body $ req
@@ -709,6 +731,7 @@ M "guard" "auth_worker"
                 @1 deny_err > req
                 @4 reply > req 200 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/integrations/outbox/:mid/ack for req and mid by marking the OutboundMessage delivered with optional providerMessageId and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_worker"
 : h_ack_outbox:int req:handle mid:str
     L raw @1 body $ req
@@ -736,6 +759,7 @@ M "guard" "auth_worker"
                 @5 problem > req 404 "Not Found" "message_not_found" "Outbound message not found."
                 @4 reply > req 204 "" ""
 
+// Prompt: Handle POST /api/v2/integrations/outbox/:mid/nack for req and mid by recording lastError, incrementing attempts, scheduling retry or dead-lettering when exhausted/requested, and returning 204, or 400/404/deny_err on missing body, missing message, or DB error.
 M "guard" "auth_worker"
 : h_nack_outbox:int req:handle mid:str
     L raw @1 body $ req
@@ -775,6 +799,7 @@ M "guard" "auth_worker"
                     @5 problem > req 404 "Not Found" "message_not_found" "Outbound message not found."
                     @4 reply > req 204 "" ""
 
+// Prompt: Register deny_err for route guards, start the integrations HTTP router on INTEGRATIONS_PORT, and return 0.
 : main:int
     .
         @1 set_guard_deny deny_err

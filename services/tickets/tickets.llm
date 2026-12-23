@@ -1,3 +1,5 @@
+// Prompt: Implement the Spearmint Tickets HTTP microservice (/api/v2/tickets) serving fail-closed CNAME-segregated public tickets, BU-scoped portal tickets and comments, estate-wide/scoped staff ticket lifecycle, BU transfer, time logging, metrics, and health probes.
+//
 // Spearmint Tickets Domain Service (/api/v2/tickets)
 // Contract: packages/contracts/v2/domains/tickets.yaml
 //
@@ -67,6 +69,7 @@ I spearmint_common h_deep
 
 // --- Ticket Access Check (cross-tenant -> -1/404, same-tenant different-BU -> 0/403, allowed -> 1) ---
 
+// Prompt: Evaluate whether caller (uid, email, is_ext, is_admin) may access ticket tid in db, returning 1 if allowed, 0 for same-tenant different-BU (403), -1 for missing or cross-tenant (404), and -2 on query error.
 : check_ticket_access:int db:handle tid:str uid:str email:str is_ext:int is_admin:int
     L p N AccessParam 1
     . S $ p tid 0 $ tid
@@ -115,6 +118,7 @@ I spearmint_common h_deep
 
 // --- Shared Typed Projection & CNAME Tenant Resolution ---
 
+// Prompt: Resolve the active tenant clientId for req from X-Forwarded-Host or Host against active CustomDomain rows for portal/both surfaces, returning an empty string on no match or query error.
 : resolve_host_client_id:str db:handle req:handle
     L xfh hdr $ req "x-forwarded-host"
     L raw_h ? gt sl $ xfh 0 $ xfh hdr $ req "host"
@@ -141,6 +145,7 @@ I spearmint_common h_deep
         0
     sc "" G $ rows id 0
 
+// Prompt: Fetch a full Staff TicketDetail DTO (including requester PII, assignee, linked message IDs, and all internal/public comments) for tid from db, returning the result set or 0 on query error.
 : query_staff_ticket:TicketDetail db:handle tid:str
     L p N KeyParam 1
     . S $ p id 0 $ tid
@@ -175,6 +180,7 @@ I spearmint_common h_deep
         WHERE t."id" = :id
     """ "TicketDetail" $ p
 
+// Prompt: Fetch a sanitized PortalTicketDto (omitting internal notes and requester PII, including public comments only) for tid from db, returning the result set or 0 on query error.
 : query_portal_ticket:PortalTicketDto db:handle tid:str
     L p N KeyParam 1
     . S $ p id 0 $ tid
@@ -206,6 +212,7 @@ I spearmint_common h_deep
 
 // --- Public Ticket Browsing Handlers (anonymous, read-only, fail-closed CNAME tenant-segregated) ---
 
+// Prompt: Handle GET /api/v2/tickets/public for req by resolving the host tenant and returning public non-hidden tickets with viewContext as 200 JSON, or 404 if no active tenant matches the host and deny_err on DB error.
 : h_list_public_tickets:int req:handle
     L db @2 connect "postgresql" env "DATABASE_URL"
     . ? = $ db 0
@@ -257,6 +264,7 @@ I spearmint_common h_deep
     L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
     @4 reply > req 200 $ rh $ body
 
+// Prompt: Handle GET /api/v2/tickets/public/:tid for req and tid by resolving the host tenant and returning the public non-hidden ticket with public comments as 200 JSON, or 404 if tenant or ticket is not found and deny_err on DB error.
 : h_get_public_ticket:int req:handle tid:str
     L db @2 connect "postgresql" env "DATABASE_URL"
     . ? = $ db 0
@@ -305,6 +313,7 @@ I spearmint_common h_deep
 
 // --- Staff Ticket Handlers (estate-wide by default, optional X-Spearmint-Client-Id / X-Spearmint-Business-Unit-Id) ---
 
+// Prompt: Resolve the staff ViewContextDto in db for optional client cid and business unit buid headers (returning business_unit, tenant, or estate scope), or an empty result set if an explicit scope does not exist and 0 on query error.
 : resolve_staff_scope:ViewContextDto db:handle cid:str buid:str
     L p N ScopeFilterParam 1
     . S $ p cid 0 $ cid
@@ -351,6 +360,7 @@ I spearmint_common h_deep
         LIMIT 1
     """ "ViewContextDto" $ p
 
+// Prompt: Handle GET /api/v2/tickets for req by resolving optional tenant/BU scoping headers and returning matching TicketSummary items with viewContext as 200 JSON, or 404 if the requested scope is invalid and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_list_staff_tickets:int req:handle
@@ -405,6 +415,7 @@ M "guard" "require_role:staff"
     L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
     @4 reply > req 200 $ rh $ body
 
+// Prompt: Handle POST /api/v2/tickets for req by validating title, priority, and optional businessUnitId, inserting the ticket, and returning 201 TicketDetail JSON, or 400/404/deny_err on invalid body/fields, missing BU, or DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_create_staff_ticket:int req:handle
@@ -476,6 +487,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle GET /api/v2/tickets/metrics for req by resolving optional tenant/BU scoping headers and returning open, closed, and unassigned ticket counts with viewContext headers as 200 JSON, or 404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_metrics:int req:handle
@@ -520,6 +532,7 @@ M "guard" "require_role:staff"
     L rh sc "Content-Type: application/json\nX-Spearmint-View-Scope: " sc G $ vctx scope 0 sc "\nX-Spearmint-View-Context: " G $ vctx label 0
     @4 reply > req 200 $ rh jpo $ rows 0
 
+// Prompt: Handle GET /api/v2/tickets/by-message/:mid for req and mid by looking up a ticket by linked.externalMessageId and returning 200 TicketDetail JSON, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_by_message:int req:handle mid:str
@@ -542,6 +555,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle GET /api/v2/tickets/:tid for req and tid by returning the staff TicketDetail as 200 JSON, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_get_staff_ticket:int req:handle tid:str
@@ -558,6 +572,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle PATCH /api/v2/tickets/:tid for req and tid by validating partial updates to title/detail/priority/isComplete/public/assignedToId, updating the ticket, and returning 200 TicketDetail JSON, or 400/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_update_staff_ticket:int req:handle tid:str
@@ -613,6 +628,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle DELETE /api/v2/tickets/:tid for req and tid by deleting the ticket and returning 204, or 404 if not found and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:admin"
 : h_delete_staff_ticket:int req:handle tid:str
@@ -631,6 +647,7 @@ M "guard" "require_role:admin"
         0
     @4 reply > req 204 "" ""
 
+// Prompt: Handle PUT /api/v2/tickets/:tid/business-unit for req and tid by transferring the ticket to a target businessUnitId (or null to unassign), updating clientId accordingly, and returning 200 TicketDetail JSON, or 400/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_transfer_bu:int req:handle tid:str
@@ -674,6 +691,7 @@ M "guard" "require_role:staff"
         0
     @4 reply > req 200 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle POST /api/v2/tickets/:tid/comments for req and tid by validating ticket existence and non-empty text, inserting a public or internal staff comment, and returning 201 JSON, or 400/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_create_staff_comment:int req:handle tid:str
@@ -734,6 +752,7 @@ M "guard" "require_role:staff"
         400 @5 problem > req 400 "Bad Request" "missing_text" "Comment text is required."
         @4 reply > req 201 "Content-Type: application/json" sc "" G $ rows payload 0
 
+// Prompt: Handle POST /api/v2/tickets/:tid/time-entries for req and tid by validating ticket existence and positive integer minutes, inserting a TimeTracking entry, and returning 201 JSON, or 400/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:staff"
 : h_log_time:int req:handle tid:str
@@ -796,6 +815,7 @@ M "guard" "require_role:staff"
 
 // --- Portal Ticket Handlers (BU-scoped, public comments only, cross-tenant 404 / intra-tenant 403) ---
 
+// Prompt: Handle GET /api/v2/tickets/portal for req by returning tickets visible to the caller's active Business Units (or all tickets for staff/admin) with viewContext as 200 JSON, or deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_list_portal_tickets:int req:handle
@@ -877,6 +897,7 @@ M "guard" "require_role:portal"
     L body sc """{"items":""" sc jpa $ rows sc ""","viewContext":""" sc jpo $ vctx 0 sc ""","pageInfo":{"hasNextPage":false,"nextCursor":null,"totalCount":""" sc str sl $ rows "}}"
     @4 reply > req 200 $ rh $ body
 
+// Prompt: Handle POST /api/v2/tickets/portal for req by validating title and resolving the target BU from the caller's active memberships (auto-selecting if exactly one, requiring businessUnitId if multiple), inserting the ticket, and returning 201 PortalTicketDto JSON, or 400/403/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_create_portal_ticket:int req:handle
@@ -947,6 +968,7 @@ M "guard" "require_role:portal"
         0
     @4 reply > req 201 "Content-Type: application/json" jpo $ full 0
 
+// Prompt: Handle GET /api/v2/tickets/portal/:tid for req and tid by checking BU/tenant ticket access and returning the sanitized PortalTicketDto as 200 JSON, or 404/403 on access denial and deny_err on DB error.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_get_portal_ticket:int req:handle tid:str
@@ -970,6 +992,7 @@ M "guard" "require_role:portal"
         0
     @4 reply > req 200 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle POST /api/v2/tickets/portal/:tid/comments for req and tid by checking ticket access, validating non-empty text, inserting a public comment, and returning 201 PortalCommentDto JSON, or 400/403/404/deny_err.
 M "guard" "auth_user"
 M "guard" "require_role:portal"
 : h_create_portal_comment:int req:handle tid:str
@@ -1018,12 +1041,15 @@ M "guard" "require_role:portal"
         0
     @4 reply > req 201 "Content-Type: application/json" jpo $ rows 0
 
+// Prompt: Handle POST /api/v2/tickets/public for req by rejecting anonymous ticket creation with HTTP 405 Method Not Allowed, Allow: GET header, and RFC 9457 ProblemDetails.
 : h_public_method_not_allowed:int req:handle
     @4 reply > req 405 "Content-Type: application/problem+json\nAllow: GET" """{"type":"https://spearmint.barefootcoders.com/errors/method_not_allowed","title":"Method Not Allowed","status":405,"detail":"Anonymous ticket creation is not permitted; sign in to create a ticket.","code":"method_not_allowed"}"""
 
+// Prompt: Reply to unmatched tickets routes on req with HTTP 404 route_not_found ProblemDetails.
 : h_fallback:int req:handle
     @5 problem > req 404 "Not Found" "route_not_found" "No matching route in tickets domain."
 
+// Prompt: Register deny_err for route guards, start the tickets HTTP router on TICKETS_PORT, and return 0.
 : main:int
     .
         @1 set_guard_deny deny_err
