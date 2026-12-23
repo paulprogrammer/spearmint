@@ -1,7 +1,7 @@
 // Spearmint Tickets Domain Service (/api/v2/tickets)
 // Contract: packages/contracts/v2/domains/tickets.yaml
 //
-// Uses llmlang v1.1.1 idioms:
+// Uses llmlang v2.0.3 idioms:
 //   - Early return (`R`) to flatten DB/access/validation guards
 //   - Multi-way `match` for HTTP status-code and access-decision dispatch
 //   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff|admin")

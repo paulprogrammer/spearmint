@@ -1,6 +1,6 @@
 # Spearmint Storage Service (`/api/v2/storage`)
 
-BU-scoped ticket attachment microservice implemented in `llmlang` (v1.1.1+), conforming to [storage.yaml](../../packages/contracts/v2/domains/storage.yaml). Abstracts local filesystem (`file://`) and Google Cloud Storage (`gs://`) backends via `llmlang`'s `store` and `store_gcs` components.
+BU-scoped ticket attachment microservice implemented in `llmlang` (v2.0.3+), conforming to [storage.yaml](../../packages/contracts/v2/domains/storage.yaml). Abstracts local filesystem (`file://`) and Google Cloud Storage (`gs://`) backends via `llmlang`'s `store` and `store_gcs` components.
 
 ## Implemented Surface (9 Routes)
 
@@ -27,10 +27,10 @@ BU-scoped ticket attachment microservice implemented in `llmlang` (v1.1.1+), con
 | `OIDC_ISSUER` | OIDC mode | Authentik OIDC issuer URL for Bearer JWT verification |
 | `OIDC_AUDIENCE` | OIDC mode | Expected OIDC audience (`client_id`) |
 
-## Container Build (`llmlang` v1.1.1+)
+## Container Build (`llmlang` v2.0.3+)
 
 ```bash
-podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
+podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:2.0.3 .
 podman build --platform linux/amd64 -f services/storage/Dockerfile -t localhost/spearmint-storage:0.1.3 .
 ```
 

@@ -42,13 +42,13 @@ import urllib.parse
 import urllib.request
 
 CLIENT_IMAGE = os.environ.get("CLIENT_IMAGE", "localhost/spearmint-client:0.6.3")
-IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.5")
-TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.10")
-STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.6")
-TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.9")
-KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.8")
-INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.6")
-ADMIN_IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.3")
+IDENTITY_IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.6")
+TENANCY_IMAGE = os.environ.get("TENANCY_IMAGE", "localhost/spearmint-tenancy:0.1.11")
+STORAGE_IMAGE = os.environ.get("STORAGE_IMAGE", "localhost/spearmint-storage:0.1.7")
+TICKETS_IMAGE = os.environ.get("TICKETS_IMAGE", "localhost/spearmint-tickets:0.1.10")
+KNOWLEDGE_IMAGE = os.environ.get("KNOWLEDGE_IMAGE", "localhost/spearmint-knowledge:0.1.9")
+INTEGRATIONS_IMAGE = os.environ.get("INTEGRATIONS_IMAGE", "localhost/spearmint-integrations:0.1.7")
+ADMIN_IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.4")
 MIGRATE_IMAGE = os.environ.get("MIGRATE_IMAGE", "localhost/spearmint-migrate:0.3.4")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 CHROMIUM_BIN = os.environ.get("CHROMIUM_BIN", shutil.which("chromium-browser") or shutil.which("chromium") or "")
@@ -366,7 +366,7 @@ class FullStackRuntimeConfigE2ETests(unittest.TestCase):
                 text=True,
             )
 
-            # 3. Start ALL SIX v2 llmlang v1.1.1 microservices (zero v1 Node.js API!)
+            # 3. Start ALL SIX v2 llmlang v2.0.3 microservices (zero v1 Node.js API!)
             common_v2_env = [
                 "--network", cls.net_name,
                 "--add-host=host.containers.internal:host-gateway",

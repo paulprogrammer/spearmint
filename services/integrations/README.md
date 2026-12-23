@@ -1,6 +1,6 @@
 # Spearmint Integrations Service (`/api/v2/integrations`)
 
-Pluggable inbound email sources, outbound webhooks, and per-user in-app notifications implemented in `llmlang` (v1.1.1+), conforming to [integrations.yaml](../../packages/contracts/v2/domains/integrations.yaml).
+Pluggable inbound email sources, outbound webhooks, and per-user in-app notifications implemented in `llmlang` (v2.0.3+), conforming to [integrations.yaml](../../packages/contracts/v2/domains/integrations.yaml).
 
 ## Implemented Surface (13 Routes)
 
@@ -20,7 +20,7 @@ Pluggable inbound email sources, outbound webhooks, and per-user in-app notifica
 ## Container Build & E2E Tests
 
 ```bash
-podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
+podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:2.0.3 .
 podman build --platform linux/amd64 -f services/integrations/Dockerfile -t localhost/spearmint-integrations:0.1.3 .
 python3 services/integrations/test_e2e.py
 ```

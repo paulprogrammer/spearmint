@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.3")
+IMAGE = os.environ.get("IDENTITY_IMAGE", "localhost/spearmint-identity:0.1.6")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 OIDC_CLIENT_ID = "spearmint-portal"

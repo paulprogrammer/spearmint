@@ -23,7 +23,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.1")
+IMAGE = os.environ.get("ADMIN_IMAGE", "localhost/spearmint-admin:0.1.4")
 PG_IMAGE = os.environ.get("PG_IMAGE", "docker.io/library/postgres:17-alpine")
 IAP_AUD = "/projects/12345/global/backendServices/spearmint"
 IAP_KID = "admin-iap-ec-1"

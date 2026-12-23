@@ -1,6 +1,6 @@
 # Spearmint Knowledge Service (`/api/v2/knowledge`)
 
-Public/internal Knowledge Base articles and per-user staff notebooks implemented in `llmlang` (v1.1.1+), conforming to [knowledge.yaml](../../packages/contracts/v2/domains/knowledge.yaml).
+Public/internal Knowledge Base articles and per-user staff notebooks implemented in `llmlang` (v2.0.3+), conforming to [knowledge.yaml](../../packages/contracts/v2/domains/knowledge.yaml).
 
 ## Implemented Surface (13 Routes)
 
@@ -20,7 +20,7 @@ Public/internal Knowledge Base articles and per-user staff notebooks implemented
 ## Container Build & E2E Tests
 
 ```bash
-podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:1.1.1 .
+podman build --platform linux/amd64 -f services/Dockerfile.llmlang-builder -t localhost/llmlang-builder:2.0.3 .
 podman build --platform linux/amd64 -f services/knowledge/Dockerfile -t localhost/spearmint-knowledge:0.1.1 .
 python3 services/knowledge/test_e2e.py
 ```

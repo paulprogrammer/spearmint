@@ -1,19 +1,19 @@
 # Multi-stage llmlang build -> FROM scratch distroless runtime for Spearmint Storage (/api/v2/storage)
 #
-# Prerequisite: build the cacheable localhost/llmlang-builder:1.1.1 intermediate once
+# Prerequisite: build the cacheable localhost/llmlang-builder:2.0.3 intermediate once
 # (fetches the prebuilt llmlang GitHub release with prebuilt runtime; zero Rust/Cargo):
 #   podman build --platform linux/amd64 \
 #     -f services/Dockerfile.llmlang-builder \
-#     --build-arg LLMLANG_VERSION=v1.1.1 \
-#     -t localhost/llmlang-builder:1.1.1 .
+#     --build-arg LLMLANG_VERSION=v2.0.3 \
+#     -t localhost/llmlang-builder:2.0.3 .
 #
 # Fast inner-loop service build (~14 MB scratch image, 7 shared libs, portable x86-64-v2):
 #   podman build --platform linux/amd64 \
 #     -f services/storage/Dockerfile \
-#     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1 \
+#     --build-arg LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:2.0.3 \
 #     -t localhost/spearmint-storage:0.1.3 .
 
-ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:1.1.1
+ARG LLMLANG_BUILDER_IMAGE=localhost/llmlang-builder:2.0.3
 
 FROM ${LLMLANG_BUILDER_IMAGE} AS build
 WORKDIR /src

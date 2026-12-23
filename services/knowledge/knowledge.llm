@@ -1,7 +1,7 @@
 // Spearmint Knowledge Domain Service (/api/v2/knowledge)
 // Contract: packages/contracts/v2/domains/knowledge.yaml
 //
-// Uses llmlang v1.1.1 idioms:
+// Uses llmlang v2.0.3 idioms:
 //   - Early return (`R`) to flatten DB/validation/not-found guards
 //   - Multi-way `match` for HTTP status-code dispatch
 //   - Route guards (M "guard" "auth_user" + M "guard" "require_role:staff|admin")

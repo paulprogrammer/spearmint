@@ -1,7 +1,7 @@
 // Spearmint Identity Domain Service (/api/v2/identity)
 // Contract: packages/contracts/v2/domains/identity.yaml
 //
-// Uses llmlang v1.1.1 features:
+// Uses llmlang v2.0.3 features:
 //   - Route guards (M "guard" "auth_user" + M "guard" "require_role:portal|staff|admin"), typed ctx_{str,int}, set_guard_deny
 //   - Mandatory static types across shapes, params (handle), and return types
 //   - Raw multiline SQL literals ("""...""") with compile-time :name parameter checks (E025)
@@ -64,7 +64,7 @@ I spearmint_common h_deep
 : load_signing_pem:str
     L kf env "SESSION_SIGNING_KEY_FILE"
     ? gt sl $ kf 0
-        L raw @1 read_file $ kf
+        L raw @2 read_file $ kf 65536
         ? = $ raw 0
             ""
             @1 to_str $ raw

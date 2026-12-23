@@ -15,7 +15,7 @@ Whenever reading, writing, refactoring, or debugging `.llm` or `.llmi` files, co
 * `llm-mcp:patch_symbol` can span-splice and pre-validate edits (or create new top-level declarations with `create: true`) using compact `.llm` snippets (`new_source` or `new_body_llm`) directly in the AST, preserving unrelated code and comments.
 * Prefer `patch_symbol` over raw text replacement when updating individual functions or shapes so syntax, arity, and semantic checks run before the edit lands.
 
-## 3. Modern `llmlang` v1.1.1+ Idioms
+## 3. Modern `llmlang` v2.0.3+ Idioms
 * Use **early return (`R`)** to keep DB, auth, and validation guard clauses flat instead of deep nested `?` pyramids.
 * Use **multi-way `match`** for HTTP status codes, role checks, and access-decision dispatch.
 * Verify exact builtin arities (for example, `sf` takes 2 arguments: `haystack` and `needle`) via `get_diagnostics` to prevent silent prefix-arity bugs.
